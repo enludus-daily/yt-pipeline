@@ -1,0 +1,9 @@
+{
+  "source": "stable-audio-3",
+  "prompt": "Cheerful sunny bluegrass hoedown with bouncy plucked banjo rolls, bright mandolin melody and strummed acoustic guitar over a walking upright bass, washboard and hand claps, for a playful, warm daytime farm puzzle where crops tumble and grow through the seasons.",
+  "model": "medium",
+  "seed": 1123,
+  "seconds": 39.05,
+  "made": "2026-11-30T18:47:08",
+  "license": "Stability AI Community License (generated locally with Audio Studio MCP)"
+}
