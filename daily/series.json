@@ -78,6 +78,32 @@
       "repo": "app-20261120-lantern-isle",
       "date": "2026-11-20",
       "status": "scheduled 2026-11-25 12:00 ET"
+    },
+    {
+      "day": 14,
+      "repo": "app-20261121-twirl-tower",
+      "date": "2026-11-21",
+      "status": "scheduled 2026-11-30 12:00 ET"
+    },
+    {
+      "day": 15,
+      "repo": "app-20261122-tumble-garden",
+      "date": "2026-11-22"
+    },
+    {
+      "day": 16,
+      "repo": "app-20261123-gaman-aquarium",
+      "date": "2026-11-23"
+    },
+    {
+      "day": 17,
+      "repo": "app-20261124-star-compass",
+      "date": "2026-11-24"
+    },
+    {
+      "day": 18,
+      "repo": "app-20261125-claw-pack",
+      "date": "2026-11-25"
     }
   ]
 }
