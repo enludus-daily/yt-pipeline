@@ -1,0 +1,9 @@
+{
+  "source": "stable-audio-3",
+  "prompt": "Dreamy twilight lullaby-pop with a sparkling vibraphone melody, glassy celesta and music-box twinkles over soft analog synth pads, round sub bass and a gentle lo-fi hip-hop beat, for a curious, whimsical hide-and-seek around an impossible tower in a lavender sunset sky.",
+  "model": "medium",
+  "seed": 1122,
+  "seconds": 36.69,
+  "made": "2026-11-30T12:15:12",
+  "license": "Stability AI Community License (generated locally with Audio Studio MCP)"
+}
