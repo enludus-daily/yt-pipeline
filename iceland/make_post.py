@@ -44,8 +44,9 @@ if not summary:
     sys.exit(f"概要欄.txt (the episode description) is missing in {ep}")
 title = (read("タイトル.txt") or slug_title.replace("_", " ")).splitlines()[0].strip()
 
-sources = read("出典.txt")
+sources = read("出典.txt")  # 2026-11-30 本人：出典は回フォルダの 出典.txt に書く（これが正）
 if sources is None:
+    print("WARNING: 出典.txt が無いので 出典と編集メモ.txt から「名前: URL」の行だけを拾います", file=sys.stderr)
     lines = []
     for ln in (read("出典と編集メモ.txt") or "").splitlines():
         ln = ln.replace("\\&", "&").replace("\\_", "_").strip()

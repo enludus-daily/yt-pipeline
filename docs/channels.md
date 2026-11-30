@@ -36,14 +36,14 @@ python common/upload.py --attach <動画ID> --channel iceland --thumbnail x.jpg 
 
 ## アイスランドの回フォルダ（Google Drive `Iceland Channel/010_公開順v4_第01〜20回/<NNN>_<題>__<コード>/`）
 
-`iceland/make_post.py` が読むもの（案。本人が決めるまで仮）:
+`iceland/make_post.py` が読むもの（2026-11-30 決定。ファイル名は本人が「任せる」、出典は `出典.txt`、予約は 19:00 JST）:
 
 | ファイル | 中身 | 必須 |
 |---|---|---|
 | `<コード>_本編.mp4` | 完成した動画（例 `R01_本編.mp4`） | ○ |
 | `概要欄.txt` | 回の説明（台本から 1〜3 段落で要約したもの） | ○ |
 | `タイトル.txt` | YouTube のタイトル 1 行。無ければフォルダ名から | |
-| `出典.txt` または `出典と編集メモ.txt` | 出典。メモからは「名前: URL」の行だけを使い、「候補」「未使用」の行と URL だけの行は使わない | |
+| `出典.txt` | 出典（概要欄にそのまま載る。写真を使った回は、作者・ライセンスもここに書く。例：Wikimedia Commons の CC BY-SA は表示が必要） | ○（無いときだけ `出典と編集メモ.txt` から「名前: URL」の行を拾い、警告を出す） |
 | `<コード>_字幕.srt` | 完成した字幕。`仮字幕.srt` は上げない | |
 | `サムネイル.jpg` | サムネイル | |
 
@@ -52,3 +52,8 @@ python common/upload.py --attach <動画ID> --channel iceland --thumbnail x.jpg 
 ## 割り当て（クォータ）
 
 1 つの Cloud プロジェクトを 2 チャンネルで共有する。1 日 10,000 ユニット。videos.insert は専用の枠（新しい計算で 1 回およそ 100 以下）、captions.insert 400、thumbnails.set 50、channels.list 1、videos.delete 50。今の本数（Enludus 1 本＋アイスランド 1〜2 本）なら足りる。
+
+## AI 生成コンテンツの申告（2026-11-30 本人の判断）
+
+写実的な映像は実物の素材（写真など）を使い、AI で作る背景は写実的ではない、とのことなので、`containsSyntheticMedia` は既定で `false`。
+写実的な AI 映像（実在の場所・出来事・人物に見えるもの）を使う回だけ、その回の `.json` で `true` にする。VOICEVOX のアニメ調の声は実在の人物をまねていないので申告の対象外。

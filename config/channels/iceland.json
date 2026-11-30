@@ -15,7 +15,7 @@
     "defaultAudioLanguage": "ja",
     "privacyStatus": "private",
     "madeForKids": false,
-    "containsSyntheticMedia": true,
+    "containsSyntheticMedia": false,
     "tags": [
       "アイスランド",
       "アイスランド語",
@@ -33,7 +33,7 @@
   "vars": {
     "channel_intro": "アイスランドを言葉や歴史、文化から徹底解剖。日本と比べながら、一緒に深掘りしていきます。",
     "voicevox_speaker": "（話者を決めたらここに書く。例：ずんだもん）",
-    "ai_visual_note": "背景の映像は AI で生成したイメージで、史料の写真ではありません。"
+    "ai_visual_note": "背景の一部は AI で生成したイメージです。"
   },
   "captions": {
     "language": "ja",
@@ -50,5 +50,6 @@
       }
     ],
     "_proposal": "最初の数週間は 1 日 1 本（19:00）。2 本にするときは times を [\"12:15\", \"19:00\"] にする"
-  }
+  },
+  "_ai_disclosure": "2026-11-30 本人：写実的な映像はすべて実物の素材（拾ってきたもの）で、AI 生成の背景は写実的ではない → 既定は false。写実的な AI 映像を使う回だけ、その回の .json で true にする"
 }
