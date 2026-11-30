@@ -13,3 +13,13 @@ publish/queue/iceland/*.png
 publish/done/iceland/*.srt
 publish/done/iceland/*.jpg
 publish/done/iceland/*.png
+# own-voice model (public repo: never commit recordings, datasets or trained voice models)
+voice-clone/
+*.aivm
+*.aivmx
+*.safetensors
+*.onnx
+*.pth
+*.npy
+**/recordings/
+**/voice-data/
