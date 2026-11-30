@@ -1,0 +1,9 @@
+{
+  "source": "stable-audio-3",
+  "prompt": "Slow deep-sea ambient downtempo with warm Rhodes electric piano chords, liquid bubbling synth arpeggios and a round fretless bass under shimmering reverb-soaked guitar swells and a soft minimal pulse, for a calm, patient, glowing night aquarium where wishes hatch into fish.",
+  "model": "medium",
+  "seed": 1124,
+  "seconds": 38.81,
+  "made": "2026-11-30T18:48:12",
+  "license": "Stability AI Community License (generated locally with Audio Studio MCP)"
+}
