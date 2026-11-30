@@ -25,11 +25,17 @@ if echo "$fv" | grep -q "FileVault is On"; then
 fi
 
 echo "== 2. 自動ログイン"
-if fdesetup status | grep -q "FileVault is Off"; then
+if fdesetup status | grep -q "FileVault is Off" && ! fdesetup status | grep -qi "progress"; then
   echo "   $ME のログインのパスワードを入力してください（自動ログイン用。表示されません）"
   read -rs "PW?   password: "; echo
-  sudo sysadminctl -autologin set -userName "$ME" -password "$PW" && echo "   ok: 自動ログインを $ME に設定" || echo "   !! 自動ログインの設定に失敗"
-  unset PW
+  out=$(sudo sysadminctl -autologin set -userName "$ME" -password "$PW" 2>&1); unset PW
+  # sysadminctl は失敗しても 0 で終わることがある（2026-11-30: "SACSetAutoLoginPassword error:22" で ok と表示した）ので、結果で確かめる
+  if echo "$out" | grep -qi "error" || [ ! -f /etc/kcpassword ]; then
+    echo "   !! 自動ログインを設定できませんでした: $out"
+    echo "   FileVault の復号が終わってから（fdesetup status が 'FileVault is Off.' だけになってから）、もう一度このスクリプトを実行してください"
+  else
+    echo "   ok: 自動ログインを $(sudo defaults read /Library/Preferences/com.apple.loginwindow autoLoginUser 2>/dev/null) に設定"
+  fi
 else
   echo "   FileVault の復号がまだ終わっていません。終わってから（fdesetup status が Off になってから）もう一度このスクリプトを実行してください"
 fi
@@ -62,6 +68,8 @@ $TMUX has-session -t rc 2>/dev/null && echo "   ok: tmux の rc セッション�
 echo "== 4. 電源"
 sudo pmset -a autorestart 1 2>/dev/null; sudo pmset -c sleep 0 displaysleep 10 disablesleep 1 2>/dev/null
 pmset -g | grep -E "autorestart|^ sleep|disablesleep" | sed 's/^/   /'
+pmset -g cap 2>/dev/null | grep -q autorestart || echo "   （この Mac は pmset の autorestart に対応していない。MacBook は、ふたを開けたまま充電器をつなぐと起動する）"
+echo "   充電器は 30W 以上を推奨（20W だと Stable Audio の生成中に電池が減り、空になって電源が切れた。2026-11-30）"
 echo "   電池:"; pmset -g batt | sed 's/^/   /'
 system_profiler SPPowerDataType 2>/dev/null | grep -E "Cycle Count|Condition|Maximum Capacity|Connected|Wattage" | sed 's/^/   /'
 
