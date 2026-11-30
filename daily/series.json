@@ -88,22 +88,26 @@
     {
       "day": 15,
       "repo": "app-20261122-tumble-garden",
-      "date": "2026-11-22"
+      "date": "2026-11-22",
+      "status": "scheduled 2026-12-01 12:00 ET"
     },
     {
       "day": 16,
       "repo": "app-20261123-gaman-aquarium",
-      "date": "2026-11-23"
+      "date": "2026-11-23",
+      "status": "scheduled 2026-12-02 12:00 ET"
     },
     {
       "day": 17,
       "repo": "app-20261124-star-compass",
-      "date": "2026-11-24"
+      "date": "2026-11-24",
+      "status": "scheduled 2026-12-03 12:00 ET"
     },
     {
       "day": 18,
       "repo": "app-20261125-claw-pack",
-      "date": "2026-11-25"
+      "date": "2026-11-25",
+      "status": "scheduled 2026-12-04 12:00 ET"
     }
   ]
 }
