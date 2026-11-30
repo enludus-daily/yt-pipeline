@@ -1,0 +1,54 @@
+{
+  "_doc": "アイスランドのふしぎ帖（日本語、長尺）。同じ Google アカウントのブランドアカウント。2026-11-30 追加",
+  "key": "iceland",
+  "title_hint": "アイスランドのふしぎ帖",
+  "scopes": [
+    "https://www.googleapis.com/auth/youtube.upload",
+    "https://www.googleapis.com/auth/youtube.force-ssl"
+  ],
+  "queue": "publish/queue/iceland",
+  "done": "publish/done/iceland",
+  "scheduled_log": "publish/scheduled-iceland.json",
+  "defaults": {
+    "categoryId": "27",
+    "defaultLanguage": "ja",
+    "defaultAudioLanguage": "ja",
+    "privacyStatus": "private",
+    "madeForKids": false,
+    "containsSyntheticMedia": true,
+    "tags": [
+      "アイスランド",
+      "アイスランド語",
+      "北欧",
+      "ヴァイキング",
+      "ルーン文字",
+      "北欧神話",
+      "言語",
+      "歴史",
+      "文化",
+      "日本との比較"
+    ]
+  },
+  "description_template": "config/channels/iceland/description.txt",
+  "vars": {
+    "channel_intro": "アイスランドを言葉や歴史、文化から徹底解剖。日本と比べながら、一緒に深掘りしていきます。",
+    "voicevox_speaker": "（話者を決めたらここに書く。例：ずんだもん）",
+    "ai_visual_note": "背景の映像は AI で生成したイメージで、史料の写真ではありません。"
+  },
+  "captions": {
+    "language": "ja",
+    "name": "日本語"
+  },
+  "schedule": {
+    "timezone": "Asia/Tokyo",
+    "rules": [
+      {
+        "match": "*",
+        "times": [
+          "19:00"
+        ]
+      }
+    ],
+    "_proposal": "最初の数週間は 1 日 1 本（19:00）。2 本にするときは times を [\"12:15\", \"19:00\"] にする"
+  }
+}

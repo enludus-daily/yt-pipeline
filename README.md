@@ -101,6 +101,10 @@ DAY=24 NAME="Rolling Snake" HOOK="Snake, but your body is the billiard cushion."
 - 冬時間では 12:00 ET = 9:00 PT = 日本時間の翌 2:00、16:00 ET = 13:00 PT = 翌 6:00
 - 使った枠は `publish/scheduled.json`（Studio で手で予約したものも書いておく）
 
+## チャンネル（2026-11-30 から 2 つ）
+
+Enludus（英語、既定）と「アイスランドのふしぎ帖」（日本語、key `iceland`）。どのコマンドも `--channel <key>` で投稿先を選ぶ。付けなければ今までどおり Enludus。トークンはチャンネルごとに `.cache/tokens/<key>.json`。詳しくは `docs/channels.md`。
+
 ## 投稿
 
 - 2026-11-11 に YouTube から返事：**API で上げた動画が自動で非公開になることはない**（ネットの「審査まで非公開に固定」は古い情報）。審査の申請は「割り当てを増やす必要がないので」閉じられた。→ `privacyStatus: public` でそのまま公開、または `private` + `publishAt` で予約できる。

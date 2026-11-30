@@ -1,0 +1,39 @@
+{
+  "_doc": "Enludus（英語）: AI ships an app a day・アプリ紹介。2026-11-30 まで唯一のチャンネル。--channel を付けないときはこれ。値は今までの動作と同じにしてある",
+  "key": "enludus-apps",
+  "title_hint": "Enludus",
+  "scopes": [
+    "https://www.googleapis.com/auth/youtube.upload"
+  ],
+  "legacy_token": ".cache/youtube-token.json",
+  "queue": "publish/queue",
+  "done": "publish/done",
+  "scheduled_log": "publish/scheduled.json",
+  "defaults": {
+    "categoryId": "20",
+    "defaultLanguage": "en",
+    "defaultAudioLanguage": "en",
+    "privacyStatus": "private",
+    "madeForKids": false,
+    "containsSyntheticMedia": false,
+    "tags": []
+  },
+  "description_template": null,
+  "schedule": {
+    "timezone": "America/New_York",
+    "rules": [
+      {
+        "match": "day*",
+        "times": [
+          "12:00"
+        ]
+      },
+      {
+        "match": "*",
+        "times": [
+          "16:00"
+        ]
+      }
+    ]
+  }
+}

@@ -6,3 +6,10 @@ __pycache__/
 node_modules/
 output/
 work/
+# iceland: media in the queue comes from Google Drive on the uploading PC; only the .json is kept in git
+publish/queue/iceland/*.srt
+publish/queue/iceland/*.jpg
+publish/queue/iceland/*.png
+publish/done/iceland/*.srt
+publish/done/iceland/*.jpg
+publish/done/iceland/*.png
