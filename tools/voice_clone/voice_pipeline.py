@@ -42,8 +42,10 @@ REC_DIR = DRIVE_VOICE / "recordings"
 SCRIPT_MD = DRIVE_VOICE / "声の録音台本_30分.md"
 SAMPLES_DIR = DRIVE_VOICE / "samples"
 AIVIS_URL = os.environ.get("AIVIS_URL", "http://127.0.0.1:10101")
-MODEL_NAME = "myvoice"           # Style-Bert-VITS2 model folder name
+MODEL_NAME = "myvoice"           # Style-Bert-VITS2 model folder name (+ _<variant>)
 SPEAKER_NAME = "自分の声"          # name shown in AivisSpeech
+VARIANT = ""                     # e.g. "v2_A": separate dataset / model / runs / samples sub-folder
+REC_PATTERNS: list[str] = []     # which recordings (stem globs) this variant uses; empty = all
 UUID_NS = uuid.UUID("6f1b3c2e-8a51-4c0e-9d7a-3b6f0e1d2c4a")
 MAIN_MODEL_UUID = uuid.uuid5(UUID_NS, "main-model")
 MAIN_SPEAKER_UUID = uuid.uuid5(UUID_NS, "main-speaker")
@@ -63,6 +65,7 @@ SAMPLE_TEXTS = {
 }
 
 KANA_RE = re.compile(r"[ァ-ヴー]")
+FILLER_RE = re.compile(r"えーと|えっと|えーっと|あのー|あのう|ごめん(なさい)?|すみません|すいません|間違えた|もう一回|もう一度|あっ|あれっ?|えー")
 HINT_RE = re.compile(r"([一-龥々〆ヵヶ]+)（([ぁ-ゖー]+)）")
 
 
@@ -77,6 +80,26 @@ def jdump(obj, path: Path):
 
 def jload(path: Path, default=None):
     return json.loads(path.read_text(encoding="utf-8")) if path.exists() else default
+
+
+def set_variant(variant: str, recs: str):
+    global VARIANT, MODEL_NAME, REC_PATTERNS
+    VARIANT = variant
+    MODEL_NAME = f"myvoice_{variant}" if variant else "myvoice"
+    REC_PATTERNS = [r.strip() for r in recs.split(",") if r.strip()]
+
+
+def vfile(name: str) -> Path:          # per-variant bookkeeping file in WORK
+    stem, ext = name.rsplit(".", 1)
+    return WORK / (f"{stem}_{VARIANT}.{ext}" if VARIANT else name)
+
+
+def vlabel(run_no: int, step: int) -> str:
+    return f"{SPEAKER_NAME} {VARIANT + ' ' if VARIANT else ''}r{run_no:02d} s{step}"
+
+
+def samples_dir() -> Path:
+    return SAMPLES_DIR / VARIANT if VARIANT else SAMPLES_DIR
 
 
 # ---------------------------------------------------------------- script (台本)
@@ -105,18 +128,43 @@ def parse_script() -> dict[str, list[list[str]]]:
             continue
         s = line.strip()
         if cur and s and not s.startswith(("---", "-", ">", "|", "*")):
-            parts[cur].append(split_sentences(apply_hints(s)))
+            parts[cur].append([training_text(x) for x in split_sentences(s)])
     return parts
 
 
-def script_for(stem: str, parts) -> list[list[str]] | None:
+HINT_FALLBACKS: list[tuple[str, str]] = []   # sentences where the kanji alone would be read differently
+
+
+def training_text(sentence: str) -> str:
+    """Script sentence for training: the reading hint in brackets is removed (古（こ）フサルク -> 古フサルク).
+    Only if the text-to-phoneme step would then read the word differently from what was spoken
+    (e.g. 古 as ふる), the hinted reading replaces the kanji so text and audio stay consistent."""
+    if not HINT_RE.search(sentence):
+        return sentence
+    plain = HINT_RE.sub(lambda m: m.group(1), sentence)
+    spoken = apply_hints(sentence)
+    if to_kana(plain) == to_kana(spoken):
+        return plain
+    HINT_FALLBACKS.append((plain, spoken))
+    return spoken
+
+
+def script_for(stem: str, parts) -> tuple[list[list[str]], list[str]] | None:
+    """-> (paragraphs [[sentence, ...]], part name of each paragraph)"""
     if stem in parts and parts[stem]:
-        return parts[stem]
+        return parts[stem], [stem] * len(parts[stem])
+    if stem.endswith("_full"):    # e.g. rec_v2_full: parts 01-14 read straight through in one file
+        pars, names = [], []
+        for name in sorted(parts):
+            pars += parts[name]
+            names += [name] * len(parts[name])
+        return pars, names
     for ext in (".txt", ".md"):   # later recordings: put the text next to the audio with the same name
         p = REC_DIR / f"{stem}{ext}"
         if p.exists():
             pars = [l.strip() for l in p.read_text(encoding="utf-8").split("\n\n") if l.strip()]
-            return [split_sentences(apply_hints(" ".join(x.split()))) for x in pars]
+            pars = [split_sentences(apply_hints(" ".join(x.split()))) for x in pars]
+            return pars, [stem] * len(pars)
     return None
 
 
@@ -142,7 +190,9 @@ def list_recordings() -> list[Path]:
             recs.setdefault(p.stem, p)        # one source per stem; if both exist, the wav is used
             if p.suffix.lower() == ".wav":
                 recs[p.stem] = p
-    return [recs[k] for k in sorted(recs)]
+    import fnmatch
+    keep = [k for k in sorted(recs) if not REC_PATTERNS or any(fnmatch.fnmatch(k, pat) for pat in REC_PATTERNS)]
+    return [recs[k] for k in keep]
 
 
 def convert(src: Path) -> Path:
@@ -161,8 +211,9 @@ def convert(src: Path) -> Path:
 
 def frame_db(x: np.ndarray, hop=441, win=882) -> np.ndarray:
     n = max(1, (len(x) - win) // hop + 1)
-    idx = np.arange(win)[None, :] + hop * np.arange(n)[:, None]
-    rms = np.sqrt(np.mean(x[idx] ** 2, axis=1) + 1e-12)
+    cs = np.concatenate([[0.0], np.cumsum(x.astype(np.float64) ** 2)])
+    starts = hop * np.arange(n)
+    rms = np.sqrt((cs[starts + win] - cs[starts]) / win + 1e-12)
     return 20 * np.log10(rms + 1e-12)
 
 
@@ -248,18 +299,59 @@ def build_part(rec: Path, parts) -> dict:
         jdump({"sig": sig, "words": words}, cache)
     texts = words_to_chunks(words, chunks)
 
-    script = script_for(rec.stem, parts)
+    sc = script_for(rec.stem, parts)
+    script, par_part = sc if sc else (None, [])
+    # paragraph label inside its part, e.g. "rec_part03#2" (for the report)
+    par_label = []
+    for pi, name in enumerate(par_part):
+        par_label.append(f"{name}#{par_part[:pi + 1].count(name)}")
     report = {"part": rec.stem, "source": rec.name, "duration": len(x) / SR, "noise_db": noise,
               "threshold_db": thr, "chunks": len(chunks), "kept": [], "rejected": []}
 
     # candidate units: runs of consecutive chunks that match runs of consecutive script sentences
-    sent_runs = []
+    runs_by_par: dict[int, list] = {}
+    chunk_par: list[int] = []
     if script:
         for pi, par in enumerate(script):
             for s in range(len(par)):
                 for e in range(s + 1, min(len(par), s + 3) + 1):
                     txt = "".join(par[s:e])
-                    sent_runs.append({"key": [(pi, k) for k in range(s, e)], "text": txt, "kana": to_kana(txt)})
+                    runs_by_par.setdefault(pi, []).append(
+                        {"key": [(pi, k) for k in range(s, e)], "text": txt, "kana": to_kana(txt)})
+        # long takes (the whole script in one file): place each chunk in its most likely paragraph first,
+        # then only compare against nearby paragraphs (keeps matching fast and avoids look-alike sentences)
+        if len(script) > 12:
+            par_kana = [to_kana("".join(p)) for p in script]
+            P = len(script)
+            # emission: share of the chunk's kana found in each paragraph (short chunks say nothing)
+            emis = np.zeros((len(texts), P))
+            for k, (t, _) in enumerate(texts):
+                ck = to_kana(t) if t else ""
+                if len(ck) >= 6:
+                    for p in range(P):
+                        sm = difflib.SequenceMatcher(None, ck, par_kana[p], autojunk=False)
+                        emis[k, p] = sum(b.size for b in sm.get_matching_blocks()) / len(ck)
+            # best path: stay or move to the next paragraph for free, skipping ahead costs a little,
+            # going back costs a lot (a retake restarts the SAME paragraph, so it is a "stay")
+            V = emis[0].copy()
+            back = np.zeros((len(texts), P), dtype=int)
+            idx = np.arange(P)
+            for k in range(1, len(texts)):
+                prev1 = np.concatenate([[-np.inf], V[:-1]])                       # from p-1
+                pre = np.maximum.accumulate(np.concatenate([[-np.inf, -np.inf], V[:-2]])) - 1.0   # from q < p-1
+                pre_arg = np.concatenate([[0, 0], np.array([int(np.argmax(V[:q + 1])) for q in range(P - 2)])])
+                suf = np.concatenate([np.maximum.accumulate(V[::-1])[::-1][1:], [-np.inf]]) - 3.0   # from q > p
+                suf_arg = np.array([p + 1 + int(np.argmax(V[p + 1:])) if p + 1 < P else p for p in range(P)])
+                opts = np.stack([V, prev1, pre, suf])
+                choice = np.argmax(opts, axis=0)
+                back[k] = np.select([choice == 0, choice == 1, choice == 2], [idx, idx - 1, pre_arg], suf_arg)
+                V = opts[choice, idx] + emis[k]
+            path = [int(np.argmax(V))]
+            for k in range(len(texts) - 1, 0, -1):
+                path.append(int(back[k, path[-1]]))
+            chunk_par = path[::-1]
+        else:
+            chunk_par = [-1] * len(texts)
 
     cands = []
     for i in range(len(chunks)):
@@ -274,6 +366,11 @@ def build_part(rec: Path, parts) -> dict:
             if not hk:
                 continue
             if script:
+                if chunk_par and chunk_par[0] != -1:
+                    near = {chunk_par[k] + d for k in range(i, j + 1) for d in (-1, 0, 1)}
+                    sent_runs = [r for p in sorted(near) for r in runs_by_par.get(p, [])]
+                else:
+                    sent_runs = [r for p in sorted(runs_by_par) for r in runs_by_par[p]]
                 best = max(sent_runs, key=lambda r: difflib.SequenceMatcher(None, hk, r["kana"], autojunk=False).ratio(),
                            default=None)
                 ratio = difflib.SequenceMatcher(None, hk, best["kana"], autojunk=False).ratio() if best else 0
@@ -307,11 +404,36 @@ def build_part(rec: Path, parts) -> dict:
         used_sents.update(tuple(k) for k in cd["key"])
     chosen.sort(key=lambda c: c["a"])
 
+    # why was a piece not used? (for the report)
+    superseded = set()
+    for cd in cands:   # a good reading whose sentences were taken by a LATER reading = earlier take of a re-read
+        if not any(k in used_chunks for k in range(cd["i"], cd["j"] + 1)) and all(tuple(k) in used_sents for k in cd["key"]):
+            superseded.update(range(cd["i"], cd["j"] + 1))
+    all_par_kana = [to_kana("".join(p)) for p in script] if script else []
+
+    def script_share(t: str) -> float:      # how much of this piece appears anywhere in the script
+        ck = to_kana(t) if t else ""
+        if not ck or not all_par_kana:
+            return 0.0
+        return max(sum(b.size for b in difflib.SequenceMatcher(None, ck, pk, autojunk=False).get_matching_blocks())
+                   for pk in all_par_kana) / len(ck)
+
     for k in range(len(chunks)):
         if k not in used_chunks:
             a, b = chunks[k]
-            report["rejected"].append({"t": [round(a, 2), round(b, 2)], "why": "no clean match (stumble / retake / noise)",
-                                       "asr": texts[k][0]})
+            t = texts[k][0]
+            if k in superseded:
+                why = "re-read: an earlier take of a paragraph that was read again (the last take is used)"
+            elif not t:
+                why = "non-speech sound (breath / cough / laugh / noise)"
+            elif FILLER_RE.search(t) and len(to_kana(t)) <= 8:
+                why = "filler or unscripted voice (あっ / えーと / ごめん ...)"
+            elif script and script_share(t) < 0.5:
+                why = "not in the script (break / talking to oneself / noise)"
+            else:
+                why = "stumble / misread / stopped midway (does not match the script)"
+            report["rejected"].append({"t": [round(a, 2), round(b, 2)], "why": why,
+                                       "par": chunk_par[k] if chunk_par else None, "asr": t})
 
     # quality checks and cutting
     for cd in chosen:
@@ -323,8 +445,13 @@ def build_part(rec: Path, parts) -> dict:
         speech_time = sum(min(cb, cd["b"]) - max(ca, cd["a"]) for ca, cb in chunks[cd["i"]:cd["j"] + 1])
         cd.update(start=a, end=b, peak_db=float(20 * np.log10(np.max(np.abs(seg)) + 1e-9)),
                   rate=mora_count(cd["kana"]) / max(speech_time, 0.1), seg=seg)
-    rates = [c["rate"] for c in chosen]
-    med = float(np.median(rates)) if rates else 1.0
+    def part_of(cd):
+        k = cd["key"][0]
+        return par_part[k[0]] if script and isinstance(k[0], int) else rec.stem
+    meds = {}
+    for cd in chosen:
+        meds.setdefault(part_of(cd), []).append(cd["rate"])
+    meds = {k: float(np.median(v)) for k, v in meds.items()}
     # verification: transcribe every finished clip on its own; word timestamps of the whole-file pass can
     # drift across pauses, so a clip must still match its text when heard alone (no extra / missing words)
     clip_cache = jload(cache, {})
@@ -345,10 +472,16 @@ def build_part(rec: Path, parts) -> dict:
             cd["edge"] = max(f.a, f.b, len(hk) - (l.a + l.size), len(cd["kana"]) - (l.b + l.size))
         else:
             cd["edge"] = 99
+        # extra voice inside the clip (a filler, a repeated word): kana heard but not in the script
+        cd["inserted"] = max([i2 - i1 for op, i1, i2, j1, j2 in sm.get_opcodes() if op == "insert"] + [0]) if hk else 0
+        cd["fillers"] = [f for f in FILLER_RE.findall(cd["clip_asr"]) if f not in cd["text"]]
+        # a voiced piece inside the clip with no words in it = cough / laugh / loud breath / noise
+        cd["nonspeech"] = any(not texts[k][0] and chunks[k][1] - chunks[k][0] >= 0.25 for k in range(cd["i"], cd["j"] + 1))
     clip_cache["clips"] = clip_asr
     jdump(clip_cache, cache)
     for cd in chosen:
         why = None
+        med = meds[part_of(cd)]
         if cd["peak_db"] > -0.3:
             why = f"clipping (peak {cd['peak_db']:.1f} dBFS)"
         elif not (RATE_RANGE[0] <= cd["rate"] / med <= RATE_RANGE[1]):
@@ -357,8 +490,15 @@ def build_part(rec: Path, parts) -> dict:
             why = f"clip heard alone does not match its text ({cd['clip_match']:.2f})"
         elif cd["edge"] > 2:
             why = f"extra or missing words at the clip edge ({cd['edge']} kana)"
+        elif cd["fillers"]:
+            why = f"filler or unscripted voice inside ({'/'.join(cd['fillers'])})"
+        elif cd["inserted"] >= 3:
+            why = f"extra voice inside the sentence ({cd['inserted']} kana not in the script: repeat / filler)"
+        elif cd["nonspeech"]:
+            why = "non-speech sound inside (cough / laugh / breath / noise)"
         info = {"t": [round(cd["start"], 2), round(cd["end"], 2)], "text": cd["text"], "asr": cd["clip_asr"],
-                "match": round(cd["clip_match"], 3), "rate": round(cd["rate"] / med, 2)}
+                "match": round(cd["clip_match"], 3), "rate": round(cd["rate"] / med, 2), "script_part": part_of(cd),
+                "sents": [f"{par_label[k[0]]}.{k[1] + 1}" for k in cd["key"] if isinstance(k[0], int)] if script else []}
         if why:
             report["rejected"].append({**info, "why": why})
         else:
@@ -394,18 +534,19 @@ def stage_data():
             f"rejected {len(r['rejected'])}, noise floor {r['noise_db']:.1f} dB")
         summary["parts"].append(r)
     (ds / "esd.list").write_text("\n".join(lines) + "\n", encoding="utf-8")
-    summary.update(clips=len(lines), minutes=round(total / 60, 2), recordings=[r.name for r in recs])
-    jdump(summary, WORK / "dataset_report.json")
+    summary.update(clips=len(lines), minutes=round(total / 60, 2), recordings=[r.name for r in recs],
+                   hint_fallbacks=HINT_FALLBACKS)
+    jdump(summary, vfile("dataset_report.json"))
     log(f"dataset: {len(lines)} clips, {total / 60:.2f} min -> {ds}")
 
 
 # ---------------------------------------------------------------- training
 def runs() -> list[dict]:
-    return jload(WORK / "runs.json", [])
+    return jload(vfile("runs.json"), [])
 
 
 def save_runs(r):
-    jdump(r, WORK / "runs.json")
+    jdump(r, vfile("runs.json"))
 
 
 def sbv2(*args, **kw):
@@ -413,14 +554,14 @@ def sbv2(*args, **kw):
     return subprocess.run([str(SBV2_PY), *map(str, args)], cwd=SBV2, env=env, check=True, **kw)
 
 
-def stage_train(batch: int, epochs: int | None, save_every: int | None):
-    rep = jload(WORK / "dataset_report.json")
+def stage_train(batch: int, epochs: int | None, save_every: int | None, max_steps: int = 8000):
+    rep = jload(vfile("dataset_report.json"))
     if not rep:
         sys.exit("run `data` first")
     n = rep["clips"]
     steps_per_epoch = max(1, int(n * 0.67) // batch)   # SBV2's length bucketing uses about 2/3 of the clips per epoch
     if epochs is None:   # ~100 epochs, capped so a run stays within a few hours on the RTX 3050
-        epochs = max(30, min(100, 8000 // steps_per_epoch))
+        epochs = max(10, min(100, max_steps // steps_per_epoch))
     total = steps_per_epoch * epochs
     if save_every is None:   # ~6 checkpoints to compare (small data overfits easily)
         save_every = max(200, int(round(total / 6 / 100.0)) * 100)
@@ -473,7 +614,7 @@ def make_aivmx(ckpt: Path, model_uuid: uuid.UUID, speaker_uuid: uuid.UUID, label
         meta = aivmlib.generate_aivm_metadata(ModelArchitecture.StyleBertVITS2JPExtra, hp, sv)
     m = meta.manifest
     m.name = label
-    m.description = f"run {run['run']}, {run['minutes']} min / {run['clips']} clips, step {step_of(ckpt.name)}"
+    m.description = f"{VARIANT + ' ' if VARIANT else ''}run {run['run']}, {run['minutes']} min / {run['clips']} clips, step {step_of(ckpt.name)}"
     m.license = "Private. Own voice for the channel narration only. Do not share or redistribute."
     m.uuid = model_uuid
     m.training_steps = step_of(ckpt.name)
@@ -500,7 +641,8 @@ def install(aivmx: Path, model_uuid: uuid.UUID):
 
 
 def cand_uuids(run_no: int, step: int):
-    return uuid.uuid5(UUID_NS, f"model-r{run_no}-s{step}"), uuid.uuid5(UUID_NS, f"speaker-r{run_no}-s{step}")
+    v = f"{VARIANT}-" if VARIANT else ""
+    return uuid.uuid5(UUID_NS, f"model-{v}r{run_no}-s{step}"), uuid.uuid5(UUID_NS, f"speaker-{v}r{run_no}-s{step}")
 
 
 def stage_export():
@@ -518,7 +660,7 @@ def stage_export():
                 http("DELETE", f"/aivm_models/{mu}/uninstall")
     for c in run["checkpoints"]:
         st = step_of(c)
-        label = f"{SPEAKER_NAME} r{run['run']:02d} s{st}"
+        label = vlabel(run["run"], st)
         mu, su = cand_uuids(run["run"], st)
         log(f"export {c} -> {label}")
         install(make_aivmx(assets / c, mu, su, label, run), mu)
@@ -549,28 +691,95 @@ def synth(text: str, style_id: int) -> bytes:
 def stage_samples():
     run = runs()[-1]
     ids = style_ids()
-    SAMPLES_DIR.mkdir(parents=True, exist_ok=True)
+    out_dir = samples_dir()
+    out_dir.mkdir(parents=True, exist_ok=True)
     mins = f"{run['minutes']:.0f}min"
     targets = []
     for c in run["checkpoints"]:
         st = step_of(c)
-        name = f"{SPEAKER_NAME} r{run['run']:02d} s{st}"
+        name = vlabel(run["run"], st)
         if name in ids:
             ep = int(re.search(r"_e(\d+)", c).group(1))
-            targets.append((f"r{run['run']:02d}_{mins}_e{ep:03d}_s{st:05d}", ids[name]))
+            targets.append((f"r{run['run']:02d}_{mins}_e{ep:03d}_s{st:05d}", ids[name], cand_uuids(run["run"], st)[0]))
     made = []
-    for tag, sid in targets:
+    for tag, sid, mu in targets:
         for key, text in SAMPLE_TEXTS.items():
-            p = SAMPLES_DIR / f"{tag}_{key}.wav"
+            p = out_dir / f"{tag}_{key}.wav"
             p.write_bytes(synth(text, sid))
             made.append(p.name)
-    log(f"{len(made)} samples -> {SAMPLES_DIR}")
+        try:      # candidates are only needed for the samples: free the engine's RAM again
+            http("POST", f"/aivm_models/{mu}/unload")
+        except Exception:
+            pass
+    log(f"{len(made)} samples -> {out_dir}")
     for m in made:
         log("  ", m)
 
 
+REASON_JA = [
+    ("re-read", "同じ段落の読み直し（前のほうの読み。最後の読みを採用）"),
+    ("stumble", "噛み・読み間違い・途中で止まった（台本と合わない）"),
+    ("not in the script", "台本にない声（休憩・独り言・物音）"),
+    ("filler or unscripted", "「あっ」「えーと」「ごめん」など台本にない声"),
+    ("non-speech", "咳・笑い・息・物音"),
+    ("extra voice inside", "文の途中に台本にない声（言い直し・つなぎ言葉）"),
+    ("extra or missing words at the clip edge", "前後の文とくっついている／語が欠けている"),
+    ("clip heard alone", "切り出した音声だけで聞くと台本と合わない"),
+    ("speaking rate", "話す速さが極端（長い間・詰まり）"),
+    ("clipping", "音割れ"),
+]
+
+
+def stage_report(only: str = ""):
+    rep = jload(vfile("dataset_report.json"))
+    parts = parse_script()
+    lines = []
+    for r in rep["parts"]:
+        if only and r["part"] != only:
+            continue
+        sc = script_for(r["part"], parts)
+        pars, names = sc if sc else ([], [])
+        labels, texts_ = [], {}
+        for pi, name in enumerate(names):
+            n = names[:pi + 1].count(name)
+            labels.append(f"{name}#{n}")
+            texts_[f"{name}#{n}"] = pars[pi]
+        kept_sents = {x for k in r["kept"] for x in k.get("sents", [])}
+        all_sents = [f"{lab}.{i + 1}" for lab in labels for i in range(len(texts_[lab]))]
+        kept_min = sum(k["t"][1] - k["t"][0] for k in r["kept"]) / 60
+        lines.append(f"== {r['source']}  ({r['duration'] / 60:.1f} 分)")
+        lines.append(f"残した文: {len(kept_sents)} / {len(all_sents)} 文（{len(r['kept'])} 個に切り分け、合計 {kept_min:.1f} 分）")
+        counts = {}
+        for x in r["rejected"]:
+            ja = next((j for key, j in REASON_JA if key in x["why"]), x["why"])
+            c = counts.setdefault(ja, [0, 0.0])
+            c[0] += 1
+            c[1] += x["t"][1] - x["t"][0]
+        lines.append(f"除いた部分: {len(r['rejected'])} か所（合計 {sum(c[1] for c in counts.values()) / 60:.1f} 分）")
+        for ja, (n, sec) in sorted(counts.items(), key=lambda kv: -kv[1][0]):
+            lines.append(f"  - {ja}: {n} か所（{sec / 60:.1f} 分）")
+        missing_sents = [x for x in all_sents if x not in kept_sents]
+        lines.append(f"きれいな読みが残らなかった文: {len(missing_sents)} 文")
+        none_pars = [lab for lab in labels if not any(x.startswith(lab + ".") for x in kept_sents)]
+        part_pars = [lab for lab in labels if lab not in none_pars and any(f"{lab}.{i + 1}" not in kept_sents for i in range(len(texts_[lab])))]
+        lines.append(f"きれいな読みが1つも残らなかった段落: {len(none_pars)} 段落")
+        for lab in none_pars:
+            lines.append(f"  - {lab.replace('rec_part', 'パート')}: {''.join(texts_[lab])[:40]}…")
+        lines.append(f"一部の文だけ残った段落: {len(part_pars)} 段落")
+        for lab in part_pars:
+            miss = [i + 1 for i in range(len(texts_[lab])) if f"{lab}.{i + 1}" not in kept_sents]
+            lines.append(f"  - {lab.replace('rec_part', 'パート')}: 文 {miss} が残らず")
+    if rep.get("hint_fallbacks"):
+        lines.append("読みのヒントを括弧ごと消すと読みが変わるため、ヒントの読みで書いた文:")
+        for plain, spoken in rep["hint_fallbacks"]:
+            lines.append(f"  - {plain} → {spoken}")
+    text = "\n".join(lines)
+    vfile("shaping_report.txt").write_text(text + "\n", encoding="utf-8")
+    log(text)
+
+
 def stage_status():
-    rep = jload(WORK / "dataset_report.json", {})
+    rep = jload(vfile("dataset_report.json"), {})
     log(json.dumps({k: rep.get(k) for k in ("built", "clips", "minutes", "recordings")}, ensure_ascii=False))
     for r in runs():
         log(json.dumps({k: v for k, v in r.items() if k != "checkpoints"}, ensure_ascii=False),
@@ -584,22 +793,30 @@ def stage_status():
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
+    ap.add_argument("--variant", default="", help="e.g. v2_A (own dataset/model/runs/samples sub-folder)")
+    ap.add_argument("--recs", default="", help="recording stems to use, comma-separated globs (default: all)")
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("data")
     t = sub.add_parser("train")
     t.add_argument("--batch", type=int, default=1)   # RTX 3050 6 GB: batch 2 spills into shared memory (3x slower)
     t.add_argument("--epochs", type=int)
     t.add_argument("--save-every", type=int)
+    t.add_argument("--max-steps", type=int, default=8000)
     sub.add_parser("export")
     sub.add_parser("samples")
     a = sub.add_parser("adopt")
     a.add_argument("step", type=int)
     sub.add_parser("status")
+    rp = sub.add_parser("report")
+    rp.add_argument("--rec", default="", help="only this recording (stem)")
     args = ap.parse_args()
     WORK.mkdir(parents=True, exist_ok=True)
+    set_variant(args.variant, args.recs)
+    if args.cmd == "report":
+        stage_report(args.rec)
     {"data": stage_data, "export": stage_export, "samples": stage_samples, "status": stage_status}.get(
         args.cmd, lambda: None)()
     if args.cmd == "train":
-        stage_train(args.batch, args.epochs, args.save_every)
+        stage_train(args.batch, args.epochs, args.save_every, args.max_steps)
     elif args.cmd == "adopt":
         stage_adopt(args.step)
