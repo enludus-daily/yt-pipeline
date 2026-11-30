@@ -1,0 +1,9 @@
+{
+  "source": "stable-audio-3",
+  "prompt": "Bouncy playful 70s funk with a chunky clavinet riff, popping slap bass and scratchy wah-wah guitar over tight breakbeat drums, cowbell and tambourine, for a sunny, busy, quirky moving-day morning grabbing things with a claw crane and packing cardboard boxes.",
+  "model": "medium",
+  "seed": 1127,
+  "seconds": 38.9,
+  "made": "2026-11-30T18:50:16",
+  "license": "Stability AI Community License (generated locally with Audio Studio MCP)"
+}
