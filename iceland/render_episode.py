@@ -210,15 +210,18 @@ def wrap(s, size, maxw, weight="Bold", max_lines=2):
     return None
 
 
-def scene_base(ep, plan, s, r, D, idx, total_main) -> Image.Image:
+def scene_layers(ep, plan, s, r, D, idx, total_main):
+    """-> (background RGB, foreground RGBA with every text/rune/table element, motion strength 0..1)."""
     c, L = D["colors"], D["layout"]
     v = s.get("visual") or {}
     bgp = v.get("background")
-    if bgp and asset(ep, bgp).exists():
-        img = cover(Image.open(asset(ep, bgp)).convert("RGB"))
-        img = Image.blend(img, Image.new("RGB", (W, H), hexcol(c["background"])[:3]), float(c.get("dim_background", 0.45)))
+    has_bg = bool(bgp and asset(ep, bgp).exists())
+    if has_bg:
+        bg = cover(Image.open(asset(ep, bgp)).convert("RGB"))
+        bg = Image.blend(bg, Image.new("RGB", (W, H), hexcol(c["background"])[:3]), float(c.get("dim_background", 0.45)))
     else:
-        img = Image.new("RGB", (W, H), hexcol(c["background"])[:3])
+        bg = Image.new("RGB", (W, H), hexcol(c["background"])[:3])
+    img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     d = ImageDraw.Draw(img, "RGBA")
     text, rune, accent, muted = hexcol(c["text"]), hexcol(c["rune"]), hexcol(c["accent"]), hexcol(c["muted"])
     lab = L["label"]
@@ -305,20 +308,24 @@ def scene_base(ep, plan, s, r, D, idx, total_main) -> Image.Image:
             if ri == 0 and heads:
                 d.line([(left, y + rh[0] - 2), (left + sum(cw), y + rh[0] - 2)], fill=accent + (160,), width=2)
             y += rh[ri]
-    if bgp and asset(ep, bgp).exists():
+    if has_bg:
         an = L["ai_note"]
         draw_text(d, an["x"], an["y"], an["text"], an["size"], muted, "Regular")
-    return img
+    # Ken Burns strength: full on plain pictures, weaker with a title, weakest under runes / tables (readability)
+    k = 0.3 if (rs or (table and table.get("rows"))) else 0.6 if ti else 1.0
+    if has_bg and k == 0.3:   # runes / tables on a detailed picture: darken the background a bit more
+        bg = Image.blend(bg, Image.new("RGB", (W, H), hexcol(c["background"])[:3]), 0.3)
+    return bg, img, (k if has_bg else 0.0)
 
 
-def with_overlays(base: Image.Image, ep: Path, files) -> Image.Image:
-    img = base.copy().convert("RGBA")
+def with_overlays(fg: Image.Image, ep: Path, files) -> Image.Image:
+    img = fg.copy()
     for f in files:
         o = Image.open(asset(ep, f)).convert("RGBA")
         if o.size != (W, H):
             o = o.resize((W, H), Image.LANCZOS) if abs(o.width / o.height - W / H) < 0.01 else o
         img.alpha_composite(o, ((W - o.width) // 2, (H - o.height) // 2) if o.size != (W, H) else (0, 0))
-    return img.convert("RGB")
+    return img
 
 
 def countdown(img: Image.Image, D, n: int, frac: float) -> Image.Image:
@@ -342,11 +349,31 @@ def x264_cbr():
             "-bufsize", "10M", "-x264-params", "nal-hrd=cbr:force-cfr=1", "-pix_fmt", "yuv420p", "-r", str(FPS), "-g", "60"]
 
 
-def render_video(ep: Path, plan: dict, tl: dict, D: dict, work: Path) -> tuple[Path, list]:
-    """Returns the silent video and the list of state images used (for the frame checks)."""
+MOTIONS = ("zoom_in", "pan_right", "zoom_out", "pan_left")   # changes at every scene
+ZOOM, PAN = 0.06, 0.04                                         # at strength 1: +6 % zoom, 4 % of the width
+
+
+def moved(bg: Image.Image, mode: str, k: float, p: float) -> Image.Image:
+    """Background at progress p (0..1) of its scene: slow zoom or pan, eased, sub-pixel (no jitter)."""
+    if k <= 0:
+        return bg.copy()
+    e = 0.5 - 0.5 * math.cos(math.pi * min(1.0, max(0.0, p)))
+    if mode in ("zoom_in", "zoom_out"):
+        z = 1 + ZOOM * k * (e if mode == "zoom_in" else 1 - e)
+        dx = 0.0
+    else:
+        z = 1 + (PAN * 1.25) * k
+        dx = (e - 0.5) * PAN * W * k * (1 if mode == "pan_right" else -1)
+    w, h = W / z, H / z
+    x0, y0 = (W - w) / 2 + dx, (H - h) / 2
+    return bg.transform((W, H), Image.AFFINE, (1 / z, 0, x0, 0, 1 / z, y0), resample=Image.BILINEAR)
+
+
+def render_video(ep: Path, plan: dict, tl: dict, D: dict, work: Path) -> tuple[Path, dict]:
+    """Silent video: every frame = moving background + the scene's foreground state. Returns checks and motions."""
     code = tl["code"]
-    segs = []        # ("img", png, f0, f1) / ("clip", path, f0, f1)
-    states = []      # (png, t0, t1, scene, kind)
+    segs = []        # ("scene", scene_no, f0, f1) / ("clip", path, f0, f1)
+    scenes = {}      # scene_no -> {"bg", "mode", "k", "start", "end", "states": [(t0, t1, png, kind)]}
     main_scenes = [r for r in tl["scenes"] if r["section"] not in ("intro", "outro")]
     total_main = len(main_scenes)
     for s, r in zip(plan["scenes"], tl["scenes"]):
@@ -356,7 +383,7 @@ def render_video(ep: Path, plan: dict, tl: dict, D: dict, work: Path) -> tuple[P
         if r["section"] == "outro":
             segs.append(("clip", COMMON / "outro.mp4", f0, f1)); continue
         idx = [m["scene"] for m in main_scenes].index(r["scene"]) + 1
-        base = scene_base(ep, plan, s, r, D, idx, total_main)
+        bg, fg, k = scene_layers(ep, plan, s, r, D, idx, total_main)
         ovs = []
         for o in (s.get("visual") or {}).get("overlays") or []:
             o = o if isinstance(o, dict) else {"file": o, "at": "start"}
@@ -367,42 +394,67 @@ def render_video(ep: Path, plan: dict, tl: dict, D: dict, work: Path) -> tuple[P
         cuts = sorted({r["start"], *[t for t, _ in ovs if r["start"] < t < r["end"]], r["end"]})
         if pz and pz["countdown"]:
             cs, ce = pz["start"], pz["end"]
-            k = 1
-            while cs + k < ce - 1e-6:
-                cuts.append(cs + k); k += 1
+            n = 1
+            while cs + n < ce - 1e-6:
+                cuts.append(cs + n); n += 1
             cuts.append(cs)
             cuts = sorted(set(cuts))
+        bgp = work / f"bg{r['scene']}.png"
+        bg.save(bgp)
+        info = {"bg": bgp, "mode": MOTIONS[(idx - 1) % len(MOTIONS)], "k": k, "start": r["start"], "end": r["end"], "states": []}
         for a, b in zip(cuts, cuts[1:]):
             if frames(b) <= frames(a):
                 continue
-            img = with_overlays(base, ep, [f for t, f in ovs if t <= a + 1e-6])
+            img = with_overlays(fg, ep, [f for t, f in ovs if t <= a + 1e-6])
             kind = "scene"
             if pz and pz["countdown"] and a >= pz["start"] - 1e-6:
                 remain = pz["end"] - a
                 img = countdown(img, D, int(math.ceil(remain - 1e-6)), max(0.0, remain / pz["sec"]))
                 kind = "countdown"
-            png = work / f"s{r['scene']}_{frames(a):06d}.png"
+            png = work / f"fg{r['scene']}_{frames(a):06d}.png"
             img.save(png)
-            segs.append(("img", png, frames(a), frames(b)))
-            states.append((png, a, b, r["scene"], kind))
-    # encode: contiguous image runs via the concat demuxer, clips trimmed/padded to their exact frame count
+            info["states"].append((a, b, png, kind))
+        scenes[r["scene"]] = info
+        segs.append(("scene", r["scene"], f0, f1))
+
+    cache = {}
+
+    def picture(scene: str, f: int) -> Image.Image:
+        """The exact frame f of a drawn scene (also used by the answer check)."""
+        sc = scenes[scene]
+        t = f / FPS
+        st = next((x for x in sc["states"] if frames(x[0]) <= f < frames(x[1])), sc["states"][-1])
+        if sc["bg"] not in cache:
+            cache.clear()
+            cache[sc["bg"]] = Image.open(sc["bg"]).convert("RGB")
+        if st[2] not in cache:
+            cache[st[2]] = Image.open(st[2]).convert("RGBA")
+        frame = moved(cache[sc["bg"]], sc["mode"], sc["k"], (t - sc["start"]) / max(1e-6, sc["end"] - sc["start"]))
+        fg = cache[st[2]]
+        frame.paste(fg, (0, 0), fg)
+        return frame
+
+    # encode: runs of drawn scenes are piped frame by frame; clips are trimmed/padded to their exact frame count
     parts, run = [], []
+
     def flush():
         if not run:
             return
-        lst = work / f"run{len(parts):03d}.txt"
-        lines = []
-        for _, png, f0, f1 in run:
-            lines += [f"file '{png.as_posix()}'", f"duration {(f1 - f0) / FPS:.6f}"]
-        lines.append(f"file '{run[-1][1].as_posix()}'")
-        lst.write_text("\n".join(lines) + "\n", encoding="utf-8")
-        nfr = run[-1][3] - run[0][2]
         out = work / f"part{len(parts):03d}.mp4"
-        subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", str(lst), "-frames:v", str(nfr),
-                        "-vf", f"fps={FPS},format=yuv420p", "-c:v", "libx264", "-preset", "veryfast", "-crf", "12", str(out)], check=True)
-        parts.append(out); run.clear()
+        proc = subprocess.Popen(["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", str(FPS),
+                                 "-i", "-", "-vf", "format=yuv420p", "-c:v", "libx264", "-preset", "veryfast", "-crf", "12", str(out)],
+                                stdin=subprocess.PIPE)
+        for _, scene, f0, f1 in run:
+            for f in range(f0, f1):
+                proc.stdin.write(picture(scene, f).tobytes())
+        proc.stdin.close()
+        if proc.wait():
+            raise SystemExit("STOP: encoding failed")
+        parts.append(out)
+        run.clear()
+
     for sg in segs:
-        if sg[0] == "img":
+        if sg[0] == "scene":
             run.append(sg)
         else:
             flush()
@@ -417,7 +469,32 @@ def render_video(ep: Path, plan: dict, tl: dict, D: dict, work: Path) -> tuple[P
     video = ep / f"{code}_映像.mp4"
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", str(lst), "-frames:v", str(frames(tl["total_sec"])),
                     *x264_cbr(), "-an", "-movflags", "+faststart", str(video)], check=True)
-    return video, states
+
+    # answer check: around every quiz_a start, compare the video with the expected pictures, only on the pixels
+    # where "question + countdown" and "answer" differ
+    checks = []
+    small = lambda im: np.asarray(im.resize((480, 270), Image.BILINEAR), dtype=np.float32)
+    for r in tl["scenes"]:
+        if r["section"] != "quiz_a" or r["scene"] not in scenes:
+            continue
+        a = r["narration_start"]
+        fa = frames(a)
+        prev_no = next((no for no, sc in scenes.items() if frames(sc["start"]) <= fa - 2 < frames(sc["end"])), None)
+        if prev_no is None:
+            checks.append({"answer_scene": r["scene"], "ok": False, "why": "question picture not found"}); continue
+        Q, A = small(picture(prev_no, fa - 2)), small(picture(r["scene"], fa + 3))
+        mask = np.abs(Q - A).max(axis=2) > 40
+        vb, va = frame_at(video, (fa - 2) / FPS), frame_at(video, (fa + 3) / FPS)
+        dist = lambda f, ref: float(np.abs(f - ref)[mask].mean()) if mask.any() else 0.0
+        b_q, b_a, a_a, a_q = dist(vb, Q), dist(vb, A), dist(va, A), dist(va, Q)
+        kind_before = next((x[3] for x in scenes[prev_no]["states"] if frames(x[0]) <= fa - 2 < frames(x[1])), "")
+        ok = bool(mask.sum() > 200 and b_q < b_a * 0.5 and a_a < a_q * 0.5 and kind_before == "countdown" and prev_no != r["scene"])
+        checks.append({"answer_scene": r["scene"], "answer_narration_start": round(a, 3), "changed_pixels": int(mask.sum()),
+                       "before_vs_question": round(b_q, 1), "before_vs_answer": round(b_a, 1),
+                       "after_vs_answer": round(a_a, 1), "after_vs_question": round(a_q, 1),
+                       "countdown_before": kind_before == "countdown", "ok": ok})
+    motions = {no: [sc["mode"], sc["k"]] for no, sc in scenes.items()}
+    return video, {"answer_frames": checks, "motion": motions}
 
 
 def frame_at(video: Path, t: float) -> np.ndarray:
@@ -425,33 +502,6 @@ def frame_at(video: Path, t: float) -> np.ndarray:
     png = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{t:.3f}", "-i", str(video), "-frames:v", "1", "-vf", "scale=480:270",
                           "-f", "image2pipe", "-vcodec", "png", "-"], capture_output=True, check=True).stdout
     return np.asarray(Image.open(io.BytesIO(png)).convert("RGB"), dtype=np.float32)
-
-
-def check_answers(video: Path, tl: dict, states: list) -> list:
-    """For every quiz_a scene, look only at the pixels where the question picture and the answer picture differ:
-    the video frame just before the answer narration must look like the question (countdown) there, and the
-    frame just after must look like the answer. Distances are mean absolute differences on those pixels (0-255)."""
-    out = []
-    small = lambda p: np.asarray(Image.open(p).convert("RGB").resize((480, 270), Image.BILINEAR), dtype=np.float32)
-    for r in tl["scenes"]:
-        if r["section"] != "quiz_a":
-            continue
-        a = r["narration_start"]
-        before = [st for st in states if st[1] < a - 1e-6 <= st[2] - 1e-9]
-        after = [st for st in states if st[3] == r["scene"] and abs(st[1] - r["start"]) < 1e-6]
-        if not before or not after:
-            out.append({"answer_scene": r["scene"], "ok": False, "why": "pictures not found"}); continue
-        Q, A = small(before[0][0]), small(after[0][0])
-        mask = np.abs(Q - A).max(axis=2) > 40
-        fb, fa = frame_at(video, a - 2 / FPS), frame_at(video, a + 3 / FPS)
-        dist = lambda f, ref: float(np.abs(f - ref)[mask].mean()) if mask.any() else 0.0
-        b_q, b_a, a_a, a_q = dist(fb, Q), dist(fb, A), dist(fa, A), dist(fa, Q)
-        ok = bool(mask.sum() > 200 and b_q < b_a * 0.5 and a_a < a_q * 0.5 and before[0][4] == "countdown" and before[0][3] != r["scene"])
-        out.append({"answer_scene": r["scene"], "answer_narration_start": round(a, 3), "changed_pixels": int(mask.sum()),
-                    "before_vs_question": round(b_q, 1), "before_vs_answer": round(b_a, 1),
-                    "after_vs_answer": round(a_a, 1), "after_vs_question": round(a_q, 1),
-                    "countdown_before": before[0][4] == "countdown", "ok": ok})
-    return out
 
 
 def shorts_plan(ep: Path, plan: dict, tl: dict, long_url: str = "{LONG_URL}") -> dict:
@@ -506,9 +556,10 @@ def main():
     D = load_design()
     report = {"episode": tl["code"], "total_sec": tl["total_sec"]}
     with tempfile.TemporaryDirectory() as td:
-        video, states = render_video(ep, plan, tl, D, Path(td))
+        video, vrep = render_video(ep, plan, tl, D, Path(td))
         print("picture done", flush=True)
-        report["answer_frames"] = check_answers(video, tl, states)
+        report["answer_frames"] = vrep["answer_frames"]
+        report["ken_burns"] = vrep["motion"]
     sys.path.insert(0, str(HERE))
     import mix_episode
     rep = mix_episode.run(ep)

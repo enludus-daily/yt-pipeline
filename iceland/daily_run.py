@@ -480,11 +480,23 @@ def write_report(eps, statuses, cfg, dry):
             "last_scheduled_episode": mains[-1] if mains else None, "days_ahead_target": DAYS_AHEAD,
             "ready_not_scheduled": [r["code"] for r in rows if r["stage"] == "ready" and not r["blocked"]],
             "blocked": [{"code": r["code"], "reason": r["blocked"]} for r in rows if r["blocked"]], "episodes": rows}
+    def played(code):
+        """views / average view percentage of the published episode (status/analytics/episodes/<code>.json)."""
+        f = STATUS_DIR / "analytics" / "episodes" / f"{code}.json"
+        if not f.exists():
+            return ""
+        ev = (json.loads(f.read_text(encoding="utf-8")).get("episode_video") or {})
+        sp = ev.get("since_publish") or {}
+        if not sp:
+            return "集計待ち"
+        avp = sp.get("averageViewPercentage")
+        return f"{int(sp.get('views', 0))}回／{'' if avp is None else f'{float(avp):.1f}%'}{'（暫定）' if ev.get('provisional') else ''}"
     md = [f"# 進行表（アイスランドのふしぎ帖）", "", f"更新：{data['updated']}　自動予約：{'オン' if data['auto_publish'] else 'オフ（公開開始の合図待ち）'}",
           f"予約済みの最後の本編：{data['last_scheduled_episode'] or 'なし'}（目標：{DAYS_AHEAD}日先まで）", "",
-          "| 回 | 段階 | 止まっている理由 / 待ち | 公開予定 |", "|---|---|---|---|"]
+          "| 回 | 段階 | 止まっている理由 / 待ち | 公開予定 | 再生数／平均視聴率 |", "|---|---|---|---|---|"]
     for r in rows:
-        md.append(f"| {r['code']} | {r['stage']} | {r['blocked'] or r['waiting'] or ''} | {r['publish_at'] or ''} |")
+        pub = r["publish_at"] and r["publish_at"] <= dt.datetime.now(JST).isoformat()
+        md.append(f"| {r['code']} | {r['stage']} | {r['blocked'] or r['waiting'] or ''} | {r['publish_at'] or ''} | {played(r['code']) if pub else ''} |")
     if data["blocked"]:
         md += ["", "## 止まっている回（要対応）"] + [f"- {b['code']}: {b['reason']}" for b in data["blocked"]]
     if dry:
