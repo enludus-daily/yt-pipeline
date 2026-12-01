@@ -425,6 +425,8 @@ def publish(eps, statuses, cfg, dry):
         st = statuses[ep["code"]]
         name = f"{ep['num']}_{ep['code']}"
         log(f"publish {name}")
+        thumb = ep["dir"] / "サムネイル.jpg"
+        thumb_sha = file_sha(thumb) if thumb.exists() else None
         r = run([HERE / "make_post.py", ep["dir"]], py=PY_REPO)
         if r.returncode:
             block(st, f"make_post.py: {r.out[-300:]}"); save_status(ep, st, dry); continue
@@ -434,6 +436,8 @@ def publish(eps, statuses, cfg, dry):
         if r.returncode or not e:
             block(st, f"本編のアップロード失敗: {r.out[-300:]}"); save_status(ep, st, dry); continue
         long_url = f"https://youtu.be/{e['id']}"
+        if thumb_sha:
+            st["thumbnail_sha"] = thumb_sha      # a newer file is pushed by sync_thumbnail on the next run
         main_at = dt.datetime.fromisoformat(e["publishAt"].replace("Z", "+00:00")).astimezone(JST)
         sched = json.loads(sched_p.read_text())
         # shorts: long URL into their json, queue, schedule the day after the episode, upload, record
@@ -462,6 +466,63 @@ def publish(eps, statuses, cfg, dry):
     if subprocess.run(["git", "diff", "--cached", "--quiet"], cwd=str(REPO)).returncode:
         subprocess.run(["git", "commit", "-q", "-m", f"iceland: scheduled uploads {dt.date.today()} (daily_run)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"], cwd=str(REPO))
         subprocess.run(["git", "push", "-q", "origin", "main"], cwd=str(REPO))
+
+
+# ------------------------------------------------------------------ thumbnails of scheduled episodes
+def file_sha(p: Path) -> str:
+    import hashlib
+    return hashlib.sha256(p.read_bytes()).hexdigest()
+
+
+def video_id(ep, st) -> str | None:
+    url = (st.get("youtube") or {}).get("url") or ""
+    if url:
+        return url.rsplit("/", 1)[-1]
+    up = REPO / "output" / "uploads.jsonl"
+    for line in reversed(up.read_text(encoding="utf-8").splitlines() if up.exists() else []):
+        e = json.loads(line)
+        if e.get("channel") == "iceland" and e.get("video") == f"{ep['num']}_{ep['code']}.mp4" and e.get("id"):
+            return e["id"]
+    return None
+
+
+_dest_ok = None
+
+
+def sync_thumbnail(ep, st, dry):
+    """サムネイル.jpg changed after the upload -> replace the YouTube thumbnail only (thumbnails.set)."""
+    global _dest_ok
+    f = ep["dir"] / "サムネイル.jpg"
+    if not f.exists():
+        return
+    sha = file_sha(f)
+    if not st.get("thumbnail_sha"):          # first time: what is on YouTube is the file as it was uploaded
+        st["thumbnail_sha"] = sha; return
+    if sha == st["thumbnail_sha"]:
+        return
+    if time.time() - f.stat().st_mtime < 10 * 60:
+        st["waiting"] = "サムネイル.jpg が更新された（10分変化がなければ YouTube のサムネイルを差し替え）"; return
+    from PIL import Image
+    im = Image.open(f)
+    if im.size != (1280, 720) or f.stat().st_size > 2 * 1024 * 1024:
+        st["waiting"] = (f"新しいサムネイル.jpg が仕様外（{im.size[0]}x{im.size[1]}、{f.stat().st_size // 1024}KB。1280x720・2MB以下）。YouTube は前のまま"); return
+    vid = video_id(ep, st)
+    if not vid:
+        st["waiting"] = "サムネイルの差し替え先の動画IDが分からない"; return
+    if dry:
+        log(f"  would replace the thumbnail of {vid}"); return
+    if _dest_ok is None:
+        who = run([REPO / "common" / "upload.py", "--whoami", "--channel", "iceland"], py=PY_REPO)
+        _dest_ok = CHANNEL_ID in who.out
+    if not _dest_ok:
+        log("  thumbnail STOP: the iceland token does not post to the expected channel"); return
+    r = run([REPO / "common" / "upload.py", "--attach", vid, "--channel", "iceland", "--thumbnail", f], py=PY_REPO)
+    if r.returncode == 0 and "thumbnail:" in r.out and "WARNING" not in r.out:
+        st["thumbnail_sha"] = sha
+        st.setdefault("thumbnail_history", []).append({"at": dt.datetime.now(JST).isoformat(timespec="seconds"), "video": vid, "sha": sha[:12]})
+        log(f"  thumbnail of {vid} replaced with the new サムネイル.jpg")
+    else:
+        st["waiting"] = f"サムネイルの差し替えに失敗（次の実行で再試行）: {r.out[-200:]}"
 
 
 # ------------------------------------------------------------------ progress table
@@ -548,6 +609,14 @@ def main():
                     advance(st, "assets", "scene_plan.json / assets updated after rendering: rebuild (picture + shorts)")
                 if st["stage"] == "scheduled" and inputs_mtime(e) > st.get("render_inputs_mtime", 9e18) + 1:
                     st["waiting"] = "予約済みの後に scene_plan.json / assets が更新された（自動では上げ直さない。確認が必要）"
+                if st["stage"] == "scheduled":
+                    st.pop("waiting", None); st.pop("blocked", None)
+                    try:
+                        sync_thumbnail(e, st, a.dry_run)
+                    except Exception as ex:
+                        log(f"{e['code']}: thumbnail check failed: {ex}")
+                    save_status(e, st, a.dry_run)
+                    continue
                 if st.get("blocked") and not inputs_newer_than_block(e, st):
                     log(f"{e['code']}: blocked ({st['blocked']['reason'][:80]}) - skipped"); continue
                 fn = steps.get(st["stage"])
