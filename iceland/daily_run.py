@@ -53,7 +53,8 @@ LOCK = HOME / "voice-clone" / "daily_run.lock"
 CHANNEL_ID = "UCkqEt8iVfqKm3O92cLzewfg"
 JST = ZoneInfo("Asia/Tokyo")
 DAYS_AHEAD = 7
-HEAVY_BUDGET_H = 6.0     # no new heavy step (narration / render / shorts) starts after this many hours of a run
+HEAVY_BUDGET_H = 6.0
+SETTLE_MIN = 30          # scene_plan/assets must be unchanged this long before an episode is (re)built     # no new heavy step (narration / render / shorts) starts after this many hours of a run
 ORDER = ["waiting_script", "script", "narration", "assets", "rendered", "ready", "scheduled"]
 GPU_ALLOWED = ("voicevox_engine", "AivisSpeech-Engine")
 
@@ -228,6 +229,17 @@ def step_script(ep, st, dry):
         advance(st, "narration", f"mean {sc['mean']}")
 
 
+def inputs_mtime(ep) -> float:
+    """Newest change of what the picture is built from (scene_plan.json + assets/)."""
+    d = ep["dir"]
+    files = [d / "scene_plan.json"] + (list((d / "assets").rglob("*")) if (d / "assets").exists() else [])
+    return max((f.stat().st_mtime for f in files if f.exists() and f.is_file()), default=0.0)
+
+
+def settling(ep) -> bool:
+    return time.time() - inputs_mtime(ep) < SETTLE_MIN * 60
+
+
 def plan_problems(ep) -> list[str]:
     d = ep["dir"]
     p = d / "scene_plan.json"
@@ -261,9 +273,12 @@ def step_narration(ep, st, dry):
 
 
 def step_assets(ep, st, dry):
+    if settling(ep):
+        st["waiting"] = f"scene_plan.json / assets が更新中（{SETTLE_MIN}分変化がなければ組み立て）"; return
     probs = plan_problems(ep)
     if probs:
-        block(st, "; ".join(probs[:5])); return
+        block(st, "組み立て中止: " + "; ".join(probs[:5])); return
+    built_from = inputs_mtime(ep)
     if dry:
         log("  would: render_episode.py"); return
     if not aivis_up() or not wait_gpu():
@@ -274,6 +289,7 @@ def step_assets(ep, st, dry):
     st["checks"] = {**st.get("checks", {}), "render": {k: rep.get(k) for k in ("ok", "problems", "total_sec")} |
                     {"levels": (rep.get("mix") or {}).get("levels"), "answer_frames": rep.get("answer_frames"),
                      "quiz_gaps": ((rep.get("mix") or {}).get("checks") or {}).get("quiz_gaps")}}
+    st["render_inputs_mtime"] = built_from
     if r.returncode == 0 and rep.get("ok"):
         advance(st, "rendered", f"{rep['total_sec']:.0f}s")
     else:
@@ -450,6 +466,14 @@ def main():
                     continue
                 if st["stage"] == "waiting_script" and (e["dir"] / "ナレーション台本_編集用.txt").exists():
                     advance(st, "script")
+                if st["stage"] in ("rendered", "ready") and inputs_mtime(e) > st.get("render_inputs_mtime", 0) + 1:
+                    if settling(e):
+                        st["waiting"] = f"組み立て後に scene_plan.json / assets が更新された（{SETTLE_MIN}分変化がなければ組み立て直し）"
+                        save_status(e, st, a.dry_run); continue
+                    log(f"{e['code']}: scene_plan.json / assets changed after the build -> rebuild")
+                    advance(st, "assets", "scene_plan.json / assets updated after rendering: rebuild (picture + shorts)")
+                if st["stage"] == "scheduled" and inputs_mtime(e) > st.get("render_inputs_mtime", 9e18) + 1:
+                    st["waiting"] = "予約済みの後に scene_plan.json / assets が更新された（自動では上げ直さない。確認が必要）"
                 if st.get("blocked") and not inputs_newer_than_block(e, st):
                     log(f"{e['code']}: blocked ({st['blocked']['reason'][:80]}) - skipped"); continue
                 fn = steps.get(st["stage"])
