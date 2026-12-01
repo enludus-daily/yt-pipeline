@@ -154,12 +154,25 @@ def smooth_gain(active: np.ndarray, low_db: float, high_db: float) -> np.ndarray
     return np.interp(np.arange(n), np.arange(len(db)) * hop, db)
 
 
+class MixError(Exception):
+    pass
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("folder")
     ap.add_argument("--check-only", action="store_true")
     a = ap.parse_args()
-    ep = Path(a.folder)
+    try:
+        run(Path(a.folder), a.check_only)
+    except MixError as e:
+        sys.exit(str(e))
+
+
+def run(ep: Path, check_only: bool = False) -> dict:
+    """Checks, mix, mux. Raises MixError("STOP: ...") on a failed check. Returns the report."""
+    a = argparse.Namespace(check_only=check_only)
+    sys_exit = lambda msg: (_ for _ in ()).throw(MixError(msg))
     code = ep.name.rsplit("__", 1)[-1]
     tl = json.loads((ep / "timeline.json").read_text(encoding="utf-8"))
     video = ep / f"{code}_映像.mp4"
@@ -172,16 +185,16 @@ def main():
                                            capture_output=True, text=True, check=True).stdout)["format"]["duration"])
     rep["checks"]["video_sec"] = vdur
     if abs(vdur - total) > 1 / tl.get("fps", 30):
-        sys.exit(f"STOP: video {vdur:.3f}s vs timeline {total:.3f}s (difference {vdur - total:+.3f}s)")
+        sys_exit(f"STOP: video {vdur:.3f}s vs timeline {total:.3f}s (difference {vdur - total:+.3f}s)")
     narr = []
     for n in tl["narration"]:
         x = load(ep / n["file"], mono=True)
         narr.append({"scene": n["scene"], "start": n["start"], "end": n["start"] + len(x) / SR, "x": x})
     overlaps = [(p["scene"], q["scene"], round(p["end"] - q["start"], 3)) for p, q in zip(narr, narr[1:]) if p["end"] > q["start"] + 1e-6]
     if overlaps:
-        sys.exit(f"STOP: narration overlaps {overlaps}")
+        sys_exit(f"STOP: narration overlaps {overlaps}")
     if narr[-1]["end"] > total:
-        sys.exit(f"STOP: narration ends at {narr[-1]['end']:.3f}s after the video ({total:.3f}s)")
+        sys_exit(f"STOP: narration ends at {narr[-1]['end']:.3f}s after the video ({total:.3f}s)")
     by = {n["scene"]: n for n in narr}
     order = [n["scene"] for n in narr]
     quiz = []
@@ -189,17 +202,17 @@ def main():
     for i, p in enumerate(think):
         q = by[p["after_scene"]]
         nxt = by[order[order.index(p["after_scene"]) + 1]]
-        need = THINK_MIN["final"] if i == len(think) - 1 else THINK_MIN["default"]
+        need = p.get("sec") or (THINK_MIN["final"] if i == len(think) - 1 else THINK_MIN["default"])
         gap = nxt["start"] - q["end"]
         quiz.append({"question": q["scene"], "answer": nxt["scene"], "gap_sec": round(gap, 3), "need_sec": need,
                      "countdown": [p["start"], p["end"]], "ok": gap >= need - 0.005})
     rep["checks"]["quiz_gaps"] = quiz
     bad = [q for q in quiz if not q["ok"]]
     if bad:
-        sys.exit(f"STOP: think time too short {bad}")
+        sys_exit(f"STOP: think time too short {bad}")
     print(json.dumps(rep["checks"], ensure_ascii=False, indent=1))
     if a.check_only:
-        return
+        return rep
 
     # ---------- narration (mono, centre)
     vo = np.zeros((N, 1))
@@ -299,6 +312,7 @@ def main():
                      "streams": [{k: v for k, v in s.items() if k != "index"} for s in pr["streams"]]}
     (out_dir / "mix_report.json").write_text(json.dumps(rep, ensure_ascii=False, indent=1), encoding="utf-8")
     print(json.dumps({"levels": rep["levels"] | {"se": len(se_log)}, "output": rep["output"]}, ensure_ascii=False, indent=1))
+    return rep
 
 
 if __name__ == "__main__":

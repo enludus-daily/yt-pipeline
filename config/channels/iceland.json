@@ -1,6 +1,8 @@
 {
   "_doc": "アイスランドのふしぎ帖（日本語、長尺）。同じ Google アカウントのブランドアカウント。2026-11-30 追加",
   "key": "iceland",
+  "auto_publish": false,
+  "_auto_publish": "iceland/daily_run.py uploads ready episodes (7 days ahead) only while this is true. 2026-12-01: false until 本人が「公開開始」",
   "title_hint": "アイスランドのふしぎ帖",
   "scopes": [
     "https://www.googleapis.com/auth/youtube.upload",

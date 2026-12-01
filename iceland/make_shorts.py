@@ -340,10 +340,17 @@ def make(ep: Path, plan: dict, s: dict, work: Path):
         if k_ in old:
             meta[k_] = old[k_]
     meta_path.write_text(json.dumps(meta, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    # bounding box of all burned-in text (opaque pixels of the overlays; panels are translucent)
+    bb = [W, H, 0, 0]
+    for png, _, _ in ov:
+        al = np.asarray(Image.open(png).getchannel("A")) >= 250
+        ys, xs = np.nonzero(al)
+        if len(xs):
+            bb = [min(bb[0], int(xs.min())), min(bb[1], int(ys.min())), max(bb[2], int(xs.max()) + 1), max(bb[3], int(ys.max()) + 1)]
     v = next(x for x in pr["streams"] if x["codec_type"] == "video")
     return {"id": s["id"], "duration_sec": round(dur, 2), "lufs": round(lufs, 2), "true_peak_db": round(tp, 2),
             "video": f"{v['width']}x{v['height']} {v['avg_frame_rate']} {v['codec_name']} {v.get('profile')} {int(v.get('bit_rate', 0)) / 1e6:.1f} Mb/s",
-            "captions": k, "source": meta["source"]}
+            "captions": k, "source": meta["source"], "text_bbox": bb}
 
 
 def main():

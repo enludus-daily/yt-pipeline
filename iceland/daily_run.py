@@ -1,0 +1,492 @@
+"""Daily automation for "アイスランドのふしぎ帖": move every episode one stage forward, keep YouTube 7 days ahead.
+
+usage (Style-Bert-VITS2 venv python; the Windows task runs it every day at 10:00):
+  python iceland/daily_run.py                 # normal run
+  python iceland/daily_run.py --dry-run       # show what would be done, change nothing
+  python iceland/daily_run.py --only R02      # one episode
+  python iceland/daily_run.py --report        # only rewrite the progress table
+  python iceland/daily_run.py --retry         # (11:00 task) run only if today's 10:00 run did not finish
+
+Stages (<episode>/status.json "stage"; one step per episode per run):
+  waiting_script -> script     ナレーション台本_編集用.txt exists
+  script    -> narration       読み注意.txt words into the AivisSpeech dictionary, narration + Whisper check
+                               (mean >= 0.95; scenes < 0.85 are re-made, still < 0.85 -> blocked)
+  narration -> assets          scene_plan.json + every asset it names exist (scene numbers = narration)
+  assets    -> rendered        render_episode.py: picture, mix, captions; checks (think time, answer frames,
+                               overlaps, length, -14 LUFS / -1 dBTP)
+  rendered  -> ready           make_shorts.py from scene_plan "shorts" (4); checks (20-40 s, loudness, text area)
+  ready     -> scheduled       only when config/channels/iceland.json "auto_publish" is true: upload in publish
+                               order (episode 19:00, its 4 shorts the next day 07:30/12:15/17:30/21:30) until
+                               the episodes are scheduled 7 days ahead; URLs and times written back
+A failed check stops only that episode ("blocked" + reason); remove "blocked" from status.json (or fix the input
+and run again: inputs newer than the block are retried automatically). GPU steps (Whisper) wait for the GPU when
+another program (Enludus image generation) computes on it, and are postponed to the next run if it stays busy.
+At the end: Drive 000_共通素材/status/進行表.json + 進行表.md, log in ~/voice-clone/logs/daily and status/log/.
+"""
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+import traceback
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+REPO = Path(__file__).resolve().parents[1]
+HERE = REPO / "iceland"
+VC = REPO / "tools" / "voice_clone"
+DRIVE = Path(r"G:\マイドライブ\Iceland Channel")
+EPISODE_GLOB = "[0-9][0-9][0-9]_公開順v4_*"     # 010_公開順v4_第01〜20回, 011_公開順v4_第21〜40回, 012 ... (all of them)
+COMMON = DRIVE / "000_共通素材"
+STATUS_DIR = COMMON / "status"
+HOME = Path.home()
+PY = HOME / "voice-clone" / "Style-Bert-VITS2" / "venv" / "Scripts" / "python.exe"     # heavy work
+PY_REPO = REPO / ".venv" / "Scripts" / "python.exe"                                    # YouTube API
+LOG_DIR = HOME / "voice-clone" / "logs" / "daily"
+LOCK = HOME / "voice-clone" / "daily_run.lock"
+CHANNEL_ID = "UCkqEt8iVfqKm3O92cLzewfg"
+JST = ZoneInfo("Asia/Tokyo")
+DAYS_AHEAD = 7
+HEAVY_BUDGET_H = 6.0     # no new heavy step (narration / render / shorts) starts after this many hours of a run
+ORDER = ["waiting_script", "script", "narration", "assets", "rendered", "ready", "scheduled"]
+GPU_ALLOWED = ("voicevox_engine", "AivisSpeech-Engine")
+
+_log_lines: list[str] = []
+
+
+def log(msg: str):
+    line = f"[{dt.datetime.now(JST):%H:%M:%S}] {msg}"
+    print(line, flush=True)
+    _log_lines.append(line)
+
+
+def run(cmd, timeout=None, py=None) -> subprocess.CompletedProcess:
+    env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUTF8="1")
+    r = subprocess.run([str(py or PY), "-X", "utf8", *map(str, cmd)], capture_output=True, text=True, encoding="utf-8",
+                       errors="replace", env=env, timeout=timeout, cwd=str(REPO))
+    out = "\n".join(l for l in (r.stdout + r.stderr).splitlines() if "pkg_resources" not in l and "resource_filename" not in l)
+    for l in out.splitlines()[-12:]:
+        log("    " + l[:240])
+    r.out = out
+    return r
+
+
+# ------------------------------------------------------------------ episodes / status
+def episodes():
+    """Episode folders (NNN_<title>__<code>; code R01, 036 ...) in every 0XX_公開順v4_... folder; publish order = NNN."""
+    out = []
+    for base in sorted(p for p in DRIVE.glob(EPISODE_GLOB) if p.is_dir()):
+        for d in base.iterdir():
+            m = re.match(r"^(\d{3})_.+__([A-Za-z0-9]+)$", d.name)
+            if d.is_dir() and m:
+                out.append({"num": m.group(1), "code": m.group(2), "dir": d, "group": base.name})
+    out.sort(key=lambda e: (int(e["num"]), e["group"]))
+    return out
+
+
+def load_status(ep) -> dict:
+    p = ep["dir"] / "status.json"
+    if p.exists():
+        return json.loads(p.read_text(encoding="utf-8"))
+    sched = json.loads((REPO / "publish" / "scheduled-iceland.json").read_text()) if (REPO / "publish" / "scheduled-iceland.json").exists() else {}
+    stage = "scheduled" if f"{ep['num']}_{ep['code']}" in sched else ("script" if (ep["dir"] / "ナレーション台本_編集用.txt").exists() else "waiting_script")
+    return {"code": ep["code"], "folder": ep["dir"].name, "stage": stage, "blocked": None, "history": []}
+
+
+def save_status(ep, st, dry):
+    st["updated"] = dt.datetime.now(JST).isoformat(timespec="seconds")
+    if not dry:
+        (ep["dir"] / "status.json").write_text(json.dumps(st, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+
+
+def advance(st, to, note=""):
+    st["history"].append({"at": dt.datetime.now(JST).isoformat(timespec="seconds"), "from": st["stage"], "to": to, "note": note})
+    st["stage"], st["blocked"] = to, None
+
+
+def block(st, reason):
+    st["blocked"] = {"reason": reason, "at": dt.datetime.now(JST).isoformat(timespec="seconds"), "stage": st["stage"]}
+    log(f"  BLOCKED: {reason}")
+
+
+def inputs_newer_than_block(ep, st) -> bool:
+    if not st.get("blocked"):
+        return True
+    t = dt.datetime.fromisoformat(st["blocked"]["at"]).timestamp()
+    names = ["ナレーション台本_編集用.txt", "読み注意.txt", "scene_plan.json"]
+    files = [ep["dir"] / n for n in names] + (list((ep["dir"] / "assets").glob("*")) if (ep["dir"] / "assets").exists() else [])
+    files += [ep["dir"] / n for n in ("概要欄.txt", "タイトル.txt", "サムネイル.jpg")]
+    return any(f.exists() and f.stat().st_mtime > t for f in files)
+
+
+# ------------------------------------------------------------------ helpers
+def gpu_busy() -> str | None:
+    try:
+        smi = subprocess.run(["nvidia-smi"], capture_output=True, text=True).stdout
+    except FileNotFoundError:
+        return None
+    pids = [int(m.group(1)) for m in re.finditer(r"^\|\s+\d+\s+\S+\s+\S+\s+(\d+)\s+C\s+", smi, re.M)]
+    busy = []
+    for pid in pids:
+        q = subprocess.run(["powershell", "-NoProfile", "-Command", f"(Get-Process -Id {pid} -ErrorAction SilentlyContinue).Path"],
+                           capture_output=True, text=True).stdout.strip()
+        if not any(a in q for a in GPU_ALLOWED):
+            busy.append(q or f"pid {pid}")
+    return ", ".join(busy) or None
+
+
+def wait_gpu(max_min=30) -> bool:
+    for i in range(max_min + 1):
+        b = gpu_busy()
+        if not b:
+            return True
+        if i == 0:
+            log(f"  GPU busy ({b}): waiting up to {max_min} min (Enludus image generation?)")
+        time.sleep(60)
+    log("  GPU still busy: GPU step postponed to the next run")
+    return False
+
+
+def aivis_up() -> bool:
+    import urllib.request
+    for i in range(40):
+        try:
+            urllib.request.urlopen("http://127.0.0.1:10101/version", timeout=3)
+            return True
+        except Exception:
+            if i == 0:
+                subprocess.run(["powershell", "-NoProfile", "-Command", "Start-ScheduledTask -TaskName 'AivisSpeech Engine'"], capture_output=True)
+            time.sleep(5)
+    return False
+
+
+def manifest(ep):
+    p = ep["dir"] / "narration" / "myvoice" / "manifest.json"
+    return json.loads(p.read_text(encoding="utf-8")) if p.exists() else None
+
+
+def narration_score(ep):
+    m = manifest(ep)
+    if not m or not m.get("scenes"):
+        return None
+    scenes = re.findall(r"^(\d\d)\s*[｜|]", (ep["dir"] / "ナレーション台本_編集用.txt").read_text(encoding="utf-8-sig"), re.M)
+    got = {n: s.get("check", {}).get("match") for n, s in m["scenes"].items()}
+    missing = [n for n in scenes if n not in got or got[n] is None]
+    vals = [got[n] for n in scenes if n in got and got[n] is not None]
+    return {"mean": round(sum(vals) / len(vals), 3) if vals else 0, "low": sorted(n for n in scenes if n in got and (got[n] or 0) < 0.85),
+            "missing": missing, "n": len(scenes)}
+
+
+# ------------------------------------------------------------------ steps
+def step_script(ep, st, dry):
+    """読み注意 -> dictionary, narration, Whisper check."""
+    sc = narration_score(ep)
+    if sc and not sc["missing"] and sc["mean"] >= 0.95 and not sc["low"]:
+        advance(st, "narration", f"narration already there: mean {sc['mean']}"); return
+    if dry:
+        log("  would: dictionary + make_narration --check --takes 3"); return
+    if not aivis_up():
+        block(st, "AivisSpeech Engine が起動しない"); return
+    yomi = ep["dir"] / "読み注意.txt"
+    if yomi.exists():
+        words = []
+        for line in yomi.read_text(encoding="utf-8-sig").splitlines():
+            m = re.match(r"^\s*([^:：]+?)\s*[:：]\s*(.+?)\s*$", line)
+            if m and m.group(1) != m.group(2):
+                kata = "".join(chr(ord(c) + 0x60) if "ぁ" <= c <= "ゖ" else c for c in m.group(2))
+                words.append([m.group(1), kata, "PROPER_NOUN" if re.search(r"[ァ-ヴ]", m.group(1)) else "COMMON_NOUN"])
+        if words:
+            log(f"  dictionary: {len(words)} words from 読み注意.txt")
+            run([VC / "dictionary.py", "add", json.dumps(words, ensure_ascii=False)])
+            run([VC / "dictionary.py", "export"])
+    if not wait_gpu():
+        return
+    r = run([VC / "make_narration.py", ep["code"], "--check", "--takes", "3"], timeout=4 * 3600)
+    if r.returncode:
+        block(st, f"ナレーション作成でエラー: {r.out[-300:]}"); return
+    for attempt in range(2):
+        sc = narration_score(ep)
+        if not sc["low"]:
+            break
+        log(f"  re-making scenes {sc['low']} (attempt {attempt + 1})")
+        run([VC / "make_narration.py", ep["code"], "--scenes", ",".join(sc["low"]), "--check", "--takes", "6"], timeout=3 * 3600)
+    sc = narration_score(ep)
+    st["checks"] = {**st.get("checks", {}), "narration": sc}
+    if sc["missing"]:
+        block(st, f"ナレーションが無いシーン: {sc['missing']}")
+    elif sc["low"]:
+        block(st, f"Whisper の一致が 0.85 未満のシーンが残った: {sc['low']}（数回作り直し済み。読み・台本を確認）")
+    elif sc["mean"] < 0.95:
+        block(st, f"Whisper の一致の平均が {sc['mean']}（0.95 未満）")
+    else:
+        advance(st, "narration", f"mean {sc['mean']}")
+
+
+def plan_problems(ep) -> list[str]:
+    d = ep["dir"]
+    p = d / "scene_plan.json"
+    if not p.exists():
+        return ["scene_plan.json がまだない"]
+    try:
+        plan = json.loads(p.read_text(encoding="utf-8-sig"))
+    except Exception as e:
+        return [f"scene_plan.json が読めない: {e}"]
+    probs = []
+    m = manifest(ep) or {"scenes": {}}
+    sc = [s.get("scene") for s in plan.get("scenes", [])]
+    if sc != sorted(m["scenes"]):
+        probs.append(f"scene_plan のシーン番号がナレーションと一致しない（plan {len(sc)} / narration {len(m['scenes'])}）")
+    for s in plan.get("scenes", []):
+        v = s.get("visual") or {}
+        for f in [v.get("background")] + [o.get("file") if isinstance(o, dict) else o for o in v.get("overlays") or []]:
+            if f and not (d / f).exists():
+                probs.append(f"素材がない: {f}")
+    return probs
+
+
+def step_narration(ep, st, dry):
+    probs = plan_problems(ep)
+    if not probs:
+        advance(st, "assets", "scene_plan.json + assets complete")
+    elif probs == ["scene_plan.json がまだない"]:
+        st["waiting"] = "ChatGPT の scene_plan.json と assets 待ち"
+    else:
+        block(st, "; ".join(probs[:5]))
+
+
+def step_assets(ep, st, dry):
+    probs = plan_problems(ep)
+    if probs:
+        block(st, "; ".join(probs[:5])); return
+    if dry:
+        log("  would: render_episode.py"); return
+    if not aivis_up() or not wait_gpu():
+        return
+    r = run([HERE / "render_episode.py", ep["dir"]], timeout=6 * 3600)
+    rep_p = ep["dir"] / "mix" / "render_report.json"
+    rep = json.loads(rep_p.read_text(encoding="utf-8")) if rep_p.exists() else {}
+    st["checks"] = {**st.get("checks", {}), "render": {k: rep.get(k) for k in ("ok", "problems", "total_sec")} |
+                    {"levels": (rep.get("mix") or {}).get("levels"), "answer_frames": rep.get("answer_frames"),
+                     "quiz_gaps": ((rep.get("mix") or {}).get("checks") or {}).get("quiz_gaps")}}
+    if r.returncode == 0 and rep.get("ok"):
+        advance(st, "rendered", f"{rep['total_sec']:.0f}s")
+    else:
+        block(st, "本編のチェック不合格: " + ("; ".join(rep.get("problems") or []) or r.out[-400:]))
+
+
+def step_rendered(ep, st, dry):
+    plan = json.loads((ep["dir"] / "scene_plan.json").read_text(encoding="utf-8-sig"))
+    shorts = plan.get("shorts") or []
+    if len(shorts) != 4:
+        block(st, f"scene_plan.json の shorts が {len(shorts)} 本（4本必要）。ChatGPT に shorts の指定を依頼"); return
+    if dry:
+        log("  would: shorts plan + make_shorts.py"); return
+    r = run([HERE / "render_episode.py", ep["dir"], "--shorts-plan"])
+    if r.returncode:
+        block(st, f"ショートの計画を作れない: {r.out[-300:]}"); return
+    r = run([HERE / "make_shorts.py", ep["dir"]], timeout=3 * 3600)
+    res = [json.loads(l) for l in r.out.splitlines() if l.strip().startswith("{\"id\"")]
+    probs = []
+    if r.returncode or len(res) != 4:
+        probs.append(f"ショートの書き出しエラー: {r.out[-300:]}")
+    for x in res:
+        if not 20 <= x["duration_sec"] <= 40:
+            probs.append(f"{x['id']} の長さ {x['duration_sec']}s（20〜40秒）")
+        if abs(x["lufs"] + 14) > 0.5 or x["true_peak_db"] > -1:
+            probs.append(f"{x['id']} の音量 {x['lufs']} LUFS / {x['true_peak_db']} dBTP")
+        bb = x.get("text_bbox")
+        if bb and (bb[2] > 930 or bb[3] > 1570):
+            probs.append(f"{x['id']} の文字がボタンの位置にかかる（{bb}）")
+    st["checks"] = {**st.get("checks", {}), "shorts": res}
+    # what make_post.py needs for the upload
+    d = ep["dir"]
+    if not (d / "概要欄.txt").exists():
+        probs.append("概要欄.txt がない（ChatGPT に依頼）")
+    if not (d / "タイトル.txt").exists():
+        probs.append("タイトル.txt がない（ChatGPT に依頼）")
+    if not (d / "サムネイル.jpg").exists():
+        probs.append("サムネイル.jpg がない")
+    if probs:
+        block(st, "ショートのチェック不合格: " + "; ".join(probs))
+    else:
+        advance(st, "ready", "4 shorts ok")
+
+
+def publish(eps, statuses, cfg, dry):
+    """auto_publish: schedule ready episodes (publish order) until 7 days ahead."""
+    sched_p = REPO / "publish" / "scheduled-iceland.json"
+    sched = json.loads(sched_p.read_text()) if sched_p.exists() else {}
+    def last_main():
+        mains = [dt.datetime.fromisoformat(v) for k, v in sched.items() if not re.search(r"_S\d+$", k)]
+        return max(mains).date() if mains else None
+    horizon = dt.datetime.now(JST).date() + dt.timedelta(days=DAYS_AHEAD)
+    todo = [e for e in eps if statuses[e["code"]]["stage"] == "ready" and not statuses[e["code"]].get("blocked")]
+    if not todo or (last_main() and last_main() >= horizon):
+        log(f"publish: nothing to do (ready {len(todo)}, scheduled until {last_main()}, horizon {horizon})"); return
+    if dry:
+        log(f"publish: would schedule {[e['code'] for e in todo]} up to {horizon}"); return
+    who = run([REPO / "common" / "upload.py", "--whoami", "--channel", "iceland"], py=PY_REPO)
+    if CHANNEL_ID not in who.out:
+        log(f"publish STOP: the iceland token does not post to {CHANNEL_ID}"); return
+    uploads = REPO / "output" / "uploads.jsonl"
+    def upload_id(name):
+        for line in reversed(uploads.read_text(encoding="utf-8").splitlines() if uploads.exists() else []):
+            e = json.loads(line)
+            if e.get("channel") == "iceland" and e.get("video") == name and e.get("id"):
+                return e
+        return None
+    for ep in todo:
+        if last_main() and last_main() >= horizon:
+            break
+        st = statuses[ep["code"]]
+        name = f"{ep['num']}_{ep['code']}"
+        log(f"publish {name}")
+        r = run([HERE / "make_post.py", ep["dir"]], py=PY_REPO)
+        if r.returncode:
+            block(st, f"make_post.py: {r.out[-300:]}"); save_status(ep, st, dry); continue
+        run([REPO / "publish" / "schedule.py", "--channel", "iceland"], py=PY_REPO)
+        r = run([REPO / "publish" / "upload_queue.py", "--channel", "iceland"], py=PY_REPO, timeout=3 * 3600)
+        e = upload_id(f"{name}.mp4")
+        if r.returncode or not e:
+            block(st, f"本編のアップロード失敗: {r.out[-300:]}"); save_status(ep, st, dry); continue
+        long_url = f"https://youtu.be/{e['id']}"
+        main_at = dt.datetime.fromisoformat(e["publishAt"].replace("Z", "+00:00")).astimezone(JST)
+        sched = json.loads(sched_p.read_text())
+        # shorts: long URL into their json, queue, schedule the day after the episode, upload, record
+        for f in sorted((ep["dir"] / "shorts").glob(f"{ep['code']}_S*.json")):
+            m = json.loads(f.read_text(encoding="utf-8"))
+            m["long_video_url"] = long_url
+            for k in ("youtube", "instagram", "tiktok", "x"):
+                for kk, vv in (m.get(k) or {}).items():
+                    if isinstance(vv, str):
+                        m[k][kk] = vv.replace("{LONG_URL}", long_url)
+            f.write_text(json.dumps(m, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        run([HERE / "queue_shorts.py", ep["dir"]], py=PY_REPO)
+        run([REPO / "publish" / "schedule.py", "--channel", "iceland", "--start", (main_at.date() + dt.timedelta(days=1)).isoformat()], py=PY_REPO)
+        r = run([REPO / "publish" / "upload_queue.py", "--channel", "iceland"], py=PY_REPO, timeout=3 * 3600)
+        run([HERE / "queue_shorts.py", ep["dir"], "--record"], py=PY_REPO)
+        sched = json.loads(sched_p.read_text())
+        st["youtube"] = {"url": long_url, "publish_at": main_at.isoformat(),
+                         "shorts": {k: v for k, v in sched.items() if k.startswith(name + "_S")}}
+        if r.returncode:
+            block(st, f"ショートのアップロード失敗: {r.out[-300:]}")
+        else:
+            advance(st, "scheduled", f"{main_at:%m/%d %H:%M}")
+        save_status(ep, st, dry)
+    # records into git (json only) -- the shared repo: only iceland files are added
+    subprocess.run(["git", "add", "publish/scheduled-iceland.json", "publish/done/iceland/*.json"], cwd=str(REPO), capture_output=True)
+    if subprocess.run(["git", "diff", "--cached", "--quiet"], cwd=str(REPO)).returncode:
+        subprocess.run(["git", "commit", "-q", "-m", f"iceland: scheduled uploads {dt.date.today()} (daily_run)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"], cwd=str(REPO))
+        subprocess.run(["git", "push", "-q", "origin", "main"], cwd=str(REPO))
+
+
+# ------------------------------------------------------------------ progress table
+def write_report(eps, statuses, cfg, dry):
+    sched_p = REPO / "publish" / "scheduled-iceland.json"
+    sched = json.loads(sched_p.read_text()) if sched_p.exists() else {}
+    mains = sorted(v for k, v in sched.items() if not re.search(r"_S\d+$", k))
+    rows = []
+    for e in eps:
+        st = statuses[e["code"]]
+        rows.append({"code": e["code"], "num": e["num"], "group": e["group"], "folder": e["dir"].name, "stage": st["stage"],
+                     "blocked": (st.get("blocked") or {}).get("reason"), "waiting": st.get("waiting"),
+                     "publish_at": sched.get(f"{e['num']}_{e['code']}"), "url": (st.get("youtube") or {}).get("url"),
+                     "updated": st.get("updated")})
+    data = {"updated": dt.datetime.now(JST).isoformat(timespec="seconds"), "auto_publish": bool(cfg.get("auto_publish")),
+            "last_scheduled_episode": mains[-1] if mains else None, "days_ahead_target": DAYS_AHEAD,
+            "ready_not_scheduled": [r["code"] for r in rows if r["stage"] == "ready" and not r["blocked"]],
+            "blocked": [{"code": r["code"], "reason": r["blocked"]} for r in rows if r["blocked"]], "episodes": rows}
+    md = [f"# 進行表（アイスランドのふしぎ帖）", "", f"更新：{data['updated']}　自動予約：{'オン' if data['auto_publish'] else 'オフ（公開開始の合図待ち）'}",
+          f"予約済みの最後の本編：{data['last_scheduled_episode'] or 'なし'}（目標：{DAYS_AHEAD}日先まで）", "",
+          "| 回 | 段階 | 止まっている理由 / 待ち | 公開予定 |", "|---|---|---|---|"]
+    for r in rows:
+        md.append(f"| {r['code']} | {r['stage']} | {r['blocked'] or r['waiting'] or ''} | {r['publish_at'] or ''} |")
+    if data["blocked"]:
+        md += ["", "## 止まっている回（要対応）"] + [f"- {b['code']}: {b['reason']}" for b in data["blocked"]]
+    if dry:
+        log("report (dry run):\n" + "\n".join(md)); return
+    STATUS_DIR.mkdir(parents=True, exist_ok=True)
+    (STATUS_DIR / "進行表.json").write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+    (STATUS_DIR / "進行表.md").write_text("\n".join(md) + "\n", encoding="utf-8")
+
+
+# ------------------------------------------------------------------ main
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--only", default="")
+    ap.add_argument("--report", action="store_true")
+    ap.add_argument("--retry", action="store_true", help="11:00 task: run only if today's run did not finish")
+    a = ap.parse_args()
+    ok_mark = HOME / "voice-clone" / "daily_run.ok"
+    today = dt.datetime.now(JST).date().isoformat()
+    if a.retry and ok_mark.exists() and ok_mark.read_text().strip() == today:
+        print("today's run finished normally: no retry needed"); return 0
+    LOG_DIR.mkdir(parents=True, exist_ok=True)
+    stamp = dt.datetime.now(JST).strftime("%Y%m%d_%H%M")
+    if LOCK.exists() and time.time() - LOCK.stat().st_mtime < 8 * 3600 and not a.dry_run:
+        print("another daily_run is running (lock)"); return 0
+    if not a.dry_run:
+        LOCK.write_text(str(os.getpid()))
+    code = 0
+    try:
+        cfg = json.loads((REPO / "config" / "channels" / "iceland.json").read_text(encoding="utf-8"))
+        eps = episodes()
+        statuses = {e["code"]: load_status(e) for e in eps}
+        log(f"daily_run start{' (dry run)' if a.dry_run else ''}: {len(eps)} episodes, auto_publish={cfg.get('auto_publish')}")
+        steps = {"script": step_script, "narration": step_narration, "assets": step_assets, "rendered": step_rendered}
+        heavy = {"script", "assets", "rendered"}
+        t_start = time.time()
+        if not a.report:
+            for e in eps:
+                st = statuses[e["code"]]
+                if a.only and e["code"] != a.only:
+                    continue
+                if st["stage"] == "waiting_script" and (e["dir"] / "ナレーション台本_編集用.txt").exists():
+                    advance(st, "script")
+                if st.get("blocked") and not inputs_newer_than_block(e, st):
+                    log(f"{e['code']}: blocked ({st['blocked']['reason'][:80]}) - skipped"); continue
+                fn = steps.get(st["stage"])
+                if not fn:
+                    continue
+                if st["stage"] in heavy and time.time() - t_start > HEAVY_BUDGET_H * 3600:
+                    log(f"{e['code']}: {st['stage']} - time budget used, next run"); continue
+                log(f"{e['code']}: {st['stage']}")
+                st.pop("waiting", None)
+                try:
+                    fn(e, st, a.dry_run)
+                except Exception as ex:
+                    block(st, f"例外: {ex}")
+                    log(traceback.format_exc())
+                save_status(e, st, a.dry_run)
+            if cfg.get("auto_publish"):
+                publish(eps, statuses, cfg, a.dry_run)
+            else:
+                log("auto_publish is false: ready episodes wait for 公開開始")
+        write_report(eps, statuses, cfg, a.dry_run)
+        if not a.dry_run and not a.report:
+            ok_mark.write_text(today)
+    except Exception:
+        log(traceback.format_exc())
+        code = 1
+    finally:
+        if not a.dry_run:
+            LOCK.unlink(missing_ok=True)
+            p = LOG_DIR / f"daily_{stamp}.log"
+            p.write_text("\n".join(_log_lines) + "\n", encoding="utf-8")
+            try:
+                (STATUS_DIR / "log").mkdir(parents=True, exist_ok=True)
+                shutil.copy2(p, STATUS_DIR / "log" / p.name)
+            except Exception as ex:
+                print("could not copy the log to Drive:", ex)
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main())
