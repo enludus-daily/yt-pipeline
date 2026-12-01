@@ -208,6 +208,11 @@ def run(as_of: dt.date | None):
            "channel": {"id": CHANNEL_ID, "title": me[0]["snippet"]["title"], "statistics": me[0]["statistics"],
                        "yesterday": q(ya, yday, yday, "views,estimatedMinutesWatched,subscribersGained,subscribersLost")},
            "videos": []}
+    no_data_yet = [v for v in vids if v["publish_at"][:10] > yday]   # published after the last day with data
+    for v in no_data_yet:
+        raw["videos"].append(dict(v, provisional=True, since_publish={}, previous_day={}, data_api_statistics={}, length_sec=None,
+                                  note=f"公開日 {v['publish_at'][:10]} はまだ集計期間（{yday} まで）に入っていない"))
+    vids = [v for v in vids if v["publish_at"][:10] <= yday]
     if vids:
         first = min(v["publish_at"][:10] for v in vids)
         ids = ",".join(v["id"] for v in vids)
