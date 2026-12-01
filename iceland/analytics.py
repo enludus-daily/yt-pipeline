@@ -238,7 +238,11 @@ def run(as_of: dt.date | None):
     (OUT / "daily" / f"{today.isoformat()}.json").write_text(json.dumps(raw, ensure_ascii=False, indent=1), encoding="utf-8")
     episodes = build_episodes(raw)
     write_summary(raw, episodes)
-    print(f"analytics {today}: {len(raw['videos'])} videos, channel subscribers {raw['channel']['statistics'].get('subscriberCount')}")
+    errors = sum(1 for v in raw["videos"] for k in ("traffic_sources", "search_terms", "retention_curve") if isinstance(v.get(k), dict) and "error" in v[k])
+    errors += 1 if "error" in (raw["channel"].get("yesterday") or {}) else 0
+    print(f"analytics {today}: {len(raw['videos'])} videos, channel subscribers {raw['channel']['statistics'].get('subscriberCount')}, query errors {errors}")
+    if errors:
+        sys.exit(1)   # the 06:00 task retries (twice, every 30 min); the error is in summary.md
 
 
 def num(d, k):
@@ -322,6 +326,12 @@ def write_summary(raw, eps):
                          f"{s['retention_in'] * 100:.0f}% | {s['retention_out'] * 100:.0f}% | {dr * 100:.1f}pt |")
     else:
         lines.append("- まだ視聴維持率のデータがない")
+    errs = set()
+    for x in [ch.get("yesterday")] + [v.get(k) for v in raw["videos"] for k in ("traffic_sources", "search_terms", "retention_curve")]:
+        if isinstance(x, dict) and "error" in x:
+            errs.add("YouTube Analytics API が無効（Google Cloud で有効にする必要あり）" if "has not been used" in x["error"] or "disabled" in x["error"] else x["error"][:200])
+    if errs:
+        lines[2:2] = ["**取得エラー：** " + " / ".join(sorted(errs)), ""]
     lines += ["", "## 取得できない指標", *[f"- {k}：{v}" for k, v in NOT_AVAILABLE.items()]]
     (OUT / "summary.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
