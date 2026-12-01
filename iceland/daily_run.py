@@ -234,10 +234,63 @@ def step_script(ep, st, dry):
         advance(st, "narration", f"mean {sc['mean']}")
 
 
+def asset_path(ep, rel: str) -> Path:
+    rel = rel.replace("\\", "/")
+    return DRIVE / rel if rel.startswith("000_共通素材/") else ep["dir"] / rel
+
+
+def plan_assets(ep) -> list[str]:
+    try:
+        plan = json.loads((ep["dir"] / "scene_plan.json").read_text(encoding="utf-8-sig"))
+    except Exception:
+        return []
+    out = []
+    for s in plan.get("scenes", []):
+        v = s.get("visual") or {}
+        for f in [v.get("background")] + [o.get("file") if isinstance(o, dict) else o for o in v.get("overlays") or []]:
+            if f and f not in out:
+                out.append(f)
+    return out
+
+
+_dhash_cache: dict = {}
+
+
+def dhash(path: Path) -> int:
+    """64-bit difference hash: the same picture re-saved or resized gives (almost) the same value."""
+    key = (str(path), path.stat().st_mtime)
+    if key not in _dhash_cache:
+        from PIL import Image
+        im = Image.open(path).convert("L").resize((9, 8))
+        px = list(im.getdata())
+        _dhash_cache[key] = sum(1 << i for i in range(64) if px[(i // 8) * 9 + i % 8] > px[(i // 8) * 9 + i % 8 + 1])
+    return _dhash_cache[key]
+
+
+def reused_from_other_episodes(ep) -> list[str]:
+    """Episode backgrounds that are the same picture as one in another episode's assets/ (common ones are fine)."""
+    mine = [asset_path(ep, f) for f in plan_assets(ep) if not f.replace("\\", "/").startswith("000_共通素材/")]
+    mine = [p for p in mine if p.exists() and p.suffix.lower() in (".png", ".jpg", ".jpeg")]
+    if not mine:
+        return []
+    others = []
+    for e in episodes():
+        if e["dir"] != ep["dir"] and (e["dir"] / "assets").exists():
+            others += [p for p in (e["dir"] / "assets").iterdir() if p.suffix.lower() in (".png", ".jpg", ".jpeg")]
+    hits = []
+    for p in mine:
+        h = dhash(p)
+        for o in others:
+            if bin(h ^ dhash(o)).count("1") <= 4:
+                hits.append(f"{p.name} = {o.parent.parent.name[:3]}/{o.name}"); break
+    return hits
+
+
 def inputs_mtime(ep) -> float:
     """Newest change of what the picture is built from (scene_plan.json + assets/)."""
     d = ep["dir"]
     files = [d / "scene_plan.json"] + (list((d / "assets").rglob("*")) if (d / "assets").exists() else [])
+    files += [asset_path(ep, f) for f in plan_assets(ep) if f.replace("\\", "/").startswith("000_共通素材/")]
     return max((f.stat().st_mtime for f in files if f.exists() and f.is_file()), default=0.0)
 
 
@@ -262,8 +315,12 @@ def plan_problems(ep) -> list[str]:
     for s in plan.get("scenes", []):
         v = s.get("visual") or {}
         for f in [v.get("background")] + [o.get("file") if isinstance(o, dict) else o for o in v.get("overlays") or []]:
-            if f and not (d / f).exists():
+            if f and not asset_path(ep, f).exists():
                 probs.append(f"素材がない: {f}")
+    if not probs:
+        same = reused_from_other_episodes(ep)
+        if same:
+            probs.append("別の回と同じ背景画像: " + ", ".join(same[:4]))
     return probs
 
 

@@ -47,6 +47,12 @@ BGM = {"explainer": "bgm_02_explainer_loop.wav", "history": "bgm_03_history_myth
 XFADE = 0.75
 
 
+def asset(ep: Path, rel: str) -> Path:
+    """'assets/x.png' -> <episode>/assets/x.png; '000_共通素材/assets/x.png' -> the channel's common folder."""
+    rel = rel.replace("\\", "/")
+    return COMMON.parent / rel if rel.startswith("000_共通素材/") else ep / rel
+
+
 def ceil_frame(t: float) -> float:
     return math.ceil(round(t * FPS, 6)) / FPS
 
@@ -208,8 +214,8 @@ def scene_base(ep, plan, s, r, D, idx, total_main) -> Image.Image:
     c, L = D["colors"], D["layout"]
     v = s.get("visual") or {}
     bgp = v.get("background")
-    if bgp and (ep / bgp).exists():
-        img = cover(Image.open(ep / bgp).convert("RGB"))
+    if bgp and asset(ep, bgp).exists():
+        img = cover(Image.open(asset(ep, bgp)).convert("RGB"))
         img = Image.blend(img, Image.new("RGB", (W, H), hexcol(c["background"])[:3]), float(c.get("dim_background", 0.45)))
     else:
         img = Image.new("RGB", (W, H), hexcol(c["background"])[:3])
@@ -299,7 +305,7 @@ def scene_base(ep, plan, s, r, D, idx, total_main) -> Image.Image:
             if ri == 0 and heads:
                 d.line([(left, y + rh[0] - 2), (left + sum(cw), y + rh[0] - 2)], fill=accent + (160,), width=2)
             y += rh[ri]
-    if bgp and (ep / bgp).exists():
+    if bgp and asset(ep, bgp).exists():
         an = L["ai_note"]
         draw_text(d, an["x"], an["y"], an["text"], an["size"], muted, "Regular")
     return img
@@ -308,7 +314,7 @@ def scene_base(ep, plan, s, r, D, idx, total_main) -> Image.Image:
 def with_overlays(base: Image.Image, ep: Path, files) -> Image.Image:
     img = base.copy().convert("RGBA")
     for f in files:
-        o = Image.open(ep / f).convert("RGBA")
+        o = Image.open(asset(ep, f)).convert("RGBA")
         if o.size != (W, H):
             o = o.resize((W, H), Image.LANCZOS) if abs(o.width / o.height - W / H) < 0.01 else o
         img.alpha_composite(o, ((W - o.width) // 2, (H - o.height) // 2) if o.size != (W, H) else (0, 0))
