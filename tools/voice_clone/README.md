@@ -50,3 +50,19 @@
 
 AivisSpeech Engine は VOICEVOX ENGINE と同じ API。URL を `http://127.0.0.1:10101` にし、speaker に「自分の声」の style id を渡す。
 `GET /speakers` で確認できる。辞書は `/user_dict_word` など VOICEVOX と同じ。
+
+## ナレーションを作る（回ごと）
+
+採用中の声：「自分の声」style id **1602557792**（2026-12-01 から v2_A s6944。`voice_pipeline.py --variant v2_A adopt <step>` で入れ替えても id は同じ）。
+
+```powershell
+$py = "$env:USERPROFILE\voice-clone\Style-Bert-VITS2\venv\Scripts\python.exe"
+& $py -X utf8 tools\voice_clone\make_narration.py R01 --check            # 全シーン → <回>/narration/myvoice/
+& $py -X utf8 tools\voice_clone\make_narration.py R01 --scenes 05,21 --check --takes 5   # 怪しいシーンだけ作り直す
+```
+
+- シーンは回フォルダの `ナレーション台本.txt` の「NN｜」見出しごと。台本は漢字のまま。
+- 出力：`scene_NN.wav`（48kHz / 24bit / モノラル）、`manifest.json`（テキスト・style id・パラメータ・長さ・Whisper の照合結果）、`<回>_narration_full.wav`（確認用、シーン間 0.5 秒）。
+- 読みは AivisSpeech のユーザー辞書で直す：`dictionary.py add` / `check "文"` / `export`（Drive `voice/dictionary.json` に書き出し）。
+- Þ・Ð などエンジンが読まずに捨てる文字は、Drive `voice/text_rules.json` の置き換えで読ませる（台本ファイルは変えない）。
+- `--check` は Whisper で書き起こして台本と照らす。英字（F、SON など）に書き起こされた文字名は一致が低く出るが、読み間違いとは限らない。

@@ -47,7 +47,7 @@ python common/upload.py --attach <動画ID> --channel iceland --thumbnail x.jpg 
 | `<コード>_字幕.srt` | 完成した字幕。`仮字幕.srt` は上げない | |
 | `サムネイル.jpg` | サムネイル | |
 
-概要欄は `config/channels/iceland/description.txt`：回の説明 → AI 映像の注記 → 出典 → チャンネル紹介 → `VOICEVOX:{voicevox_speaker}`。話者が未設定のままだと `make_post.py` が止まる（クレジットの書き忘れを防ぐ）。BGM・効果音は自作（Stable Audio）なのでクレジットは書かない。
+概要欄は `config/channels/iceland/description.txt`：回の説明 → AI 映像の注記 → 出典 → チャンネル紹介。ナレーションは本人の声（AivisSpeech、`tools/voice_clone/`）なので音声のクレジットは書かない（2026-12-01 から。VOICEVOX は使わない）。BGM・効果音も自作（Stable Audio）なのでクレジットは書かない。
 
 ## 割り当て（クォータ）
 
@@ -56,4 +56,5 @@ python common/upload.py --attach <動画ID> --channel iceland --thumbnail x.jpg 
 ## AI 生成コンテンツの申告（2026-11-30 本人の判断）
 
 写実的な映像は実物の素材（写真など）を使い、AI で作る背景は写実的ではない、とのことなので、`containsSyntheticMedia` は既定で `false`。
-写実的な AI 映像（実在の場所・出来事・人物に見えるもの）を使う回だけ、その回の `.json` で `true` にする。VOICEVOX のアニメ調の声は実在の人物をまねていないので申告の対象外。
+写実的な AI 映像（実在の場所・出来事・人物に見えるもの）を使う回だけ、その回の `.json` で `true` にする。
+ナレーションの本人の声のクローン（AivisSpeech）は申告の対象外：YouTube ヘルプ「Disclosing use of GenAI content」（https://support.google.com/youtube/answer/14328491）の「開示が不要な例 → 軽微な編集」に、自分の声をクローニングしたナレーション・吹き替えが含まれる（2026-12-01 本人が確認）。

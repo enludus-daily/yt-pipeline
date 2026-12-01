@@ -59,8 +59,6 @@ if sources is None:
 
 tpl = open(channels.rel(cfg["description_template"]), encoding="utf-8").read()
 desc = tpl.format(summary=summary, sources=sources, **cfg["vars"]).strip() + "\n"
-if "（話者を決めたらここに書く" in desc and not a.dry_run:
-    sys.exit("VOICEVOX speaker is not set yet: set vars.voicevox_speaker in config/channels/iceland.json (the credit is required)")
 
 meta = {"title": title, "description": desc}
 out_dir = channels.rel(cfg["queue"]); base = os.path.join(out_dir, f"{num}_{code}")

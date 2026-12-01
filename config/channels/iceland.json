@@ -32,7 +32,6 @@
   "description_template": "config/channels/iceland/description.txt",
   "vars": {
     "channel_intro": "アイスランドを言葉や歴史、文化から徹底解剖。日本と比べながら、一緒に深掘りしていきます。",
-    "voicevox_speaker": "（話者を決めたらここに書く。例：ずんだもん）",
     "ai_visual_note": "背景の一部は AI で生成したイメージです。"
   },
   "captions": {
