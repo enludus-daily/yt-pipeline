@@ -48,9 +48,20 @@ def find_episode(key: str) -> Path:
     return hits[0]
 
 
+SCRIPT_NAMES = ("ナレーション台本_編集用.txt", "ナレーション台本.txt")   # first one found is used
+
+
+def script_file(ep: Path) -> Path:
+    for name in SCRIPT_NAMES:
+        if (ep / name).exists():
+            return ep / name
+    sys.exit(f"no narration script ({' / '.join(SCRIPT_NAMES)}) in {ep}")
+
+
 def read_scenes(ep: Path) -> list[tuple[str, str]]:
-    txt = (ep / "ナレーション台本.txt").read_text(encoding="utf-8")
-    secs = re.findall(r"^(\d\d)｜[^\n]*\n(.*?)(?=\n\d\d｜|\Z)", txt, re.S | re.M)
+    """Scene header lines: "01｜00:00–00:11　title" or "01 | 00:00–00:16 | title"; only the text below is read."""
+    txt = script_file(ep).read_text(encoding="utf-8-sig")
+    secs = re.findall(r"^(\d\d)\s*[｜|][^\n]*\n(.*?)(?=\n\d\d\s*[｜|]|\Z)", txt, re.S | re.M)
     return [(n, " ".join(l.strip() for l in body.strip().splitlines() if l.strip())) for n, body in secs]
 
 
@@ -79,7 +90,8 @@ def synth(text: str, speed: float, intonation: float) -> tuple[bytes, dict]:
     params = {k: q[k] for k in ("speedScale", "intonationScale", "pitchScale", "volumeScale", "prePhonemeLength",
                                 "postPhonemeLength", "pauseLengthScale", "tempoDynamicsScale") if k in q}
     # AivisSpeech passes "？" to the model as text (no is_interrogative flag): the model shapes the question itself
-    return w.content, {**params, "question_marks": text.count("？") + text.count("?")}
+    reading = "".join(m["text"] for ap in q["accent_phrases"] for m in ap["moras"])   # with the user dictionary applied
+    return w.content, {**params, "question_marks": text.count("？") + text.count("?"), "_reading": reading}
 
 
 def to_24bit(wav_bytes: bytes, dst: Path) -> float:
@@ -106,8 +118,29 @@ def asr(path: Path) -> str:
     return "".join(s.text for s in _wm.transcribe(x16, language="ja", beam_size=5)[0]).strip()
 
 
-def diff_words(heard: str, ref: str) -> list[str]:
-    a, b = to_kana(heard), to_kana(ref)
+_ROW = {}
+for _v, _ks in {"ア": "アカガサザタダナハバパマヤラワャァ", "イ": "イキギシジチヂニヒビピミリィ", "ウ": "ウクグスズツヅヌフブプムユルュゥヴ",
+                "エ": "エケゲセゼテデネヘベペメレェ", "オ": "オコゴソゾトドノホボポモヨロヲョォ"}.items():
+    for _k in _ks:
+        _ROW[_k] = _v
+
+
+def kana(text: str) -> str:
+    """Comparable reading. を/ヂ/ヅ -> オ/ジ/ズ, and every long vowel written one way (ドオガ = ドウガ = ドーガ -> ドーガ,
+    ケエ = ケイ = ケー -> ケー), so the engine's spelling and Whisper's text compare fairly."""
+    k = to_kana(text).replace("ヲ", "オ").replace("ヂ", "ジ").replace("ヅ", "ズ")
+    out = []
+    for c in k:
+        prev = _ROW.get(out[-1]) if out else None
+        if prev and (c == prev or (prev == "オ" and c == "ウ") or (prev == "エ" and c == "イ")):
+            out.append("ー")
+        else:
+            out.append(c)
+    return "".join(out)
+
+
+def diff_words(heard: str, ref_kana: str) -> list[str]:
+    a, b = kana(heard), ref_kana
     out = []
     for op, i1, i2, j1, j2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
         if op != "equal" and max(i2 - i1, j2 - j1) >= 2:
@@ -124,6 +157,7 @@ def main():
     ap.add_argument("--out", default="", help="sub-folder of narration/myvoice (for test variants)")
     ap.add_argument("--check", action="store_true", help="Whisper check against the script")
     ap.add_argument("--takes", type=int, default=1, help="with --check: synthesize N takes per scene, keep the clearest")
+    ap.add_argument("--rescore", action="store_true", help="only recompute the check scores from the saved Whisper text")
     a = ap.parse_args()
 
     ep = find_episode(a.episode)
@@ -138,12 +172,23 @@ def main():
     model = next((m for m in requests.get(f"{AIVIS}/aivm_models").json().values()
                   if any(st["local_id"] is not None and sp["name"] == "自分の声" for sp in m["manifest"]["speakers"] for st in sp["styles"])), None)
     manifest.update({
-        "episode": key, "folder": ep.name, "engine": f"AivisSpeech Engine {engine}", "style_id": STYLE_ID,
+        "episode": key, "folder": ep.name, "script": script_file(ep).name, "engine": f"AivisSpeech Engine {engine}", "style_id": STYLE_ID,
         "speaker": "自分の声", "model_uuid": model["manifest"]["uuid"] if model else None,
         "model_description": model["manifest"].get("description") if model else None,
         "format": "WAV 48 kHz / 24-bit PCM / mono", "dictionary": str(DRIVE_VOICE / "dictionary.json"),
         "text_rules": str(RULES_FILE), "updated": dt.datetime.now().isoformat(timespec="seconds"),
     })
+    if a.rescore:
+        for n, s in manifest["scenes"].items():
+            if "check" in s and (not want or n in want):
+                q = requests.post(f"{AIVIS}/audio_query", params={"text": s.get("spoken_text") or s["text"], "speaker": STYLE_ID}).json()
+                ref = kana("".join(m["text"] for ap in q["accent_phrases"] for m in ap["moras"]))
+                heard = s["check"]["whisper"]
+                s["check"]["match"] = round(difflib.SequenceMatcher(None, kana(heard), ref, autojunk=False).ratio(), 3)
+                s["check"]["differences"] = diff_words(heard, ref)
+                print(f"scene {n}: match {s['check']['match']:.3f}")
+        mpath.write_text(json.dumps(manifest, ensure_ascii=False, indent=1), encoding="utf-8")
+        return
     for n, text in scenes:
         if want and n not in want:
             continue
@@ -152,14 +197,15 @@ def main():
         best = None
         for take in range(max(1, a.takes) if a.check else 1):
             wav, params = synth(said, a.speed, a.intonation)   # each synthesis differs slightly (sampling)
+            ref = kana(params.pop("_reading"))   # what the engine was asked to say (dictionary readings included)
             tmp = out / f"_take_{n}.wav"
             dur = to_24bit(wav, tmp)
             entry = {"file": f.name, "text": text, "spoken_text": said if said != text else None,
                      "style_id": STYLE_ID, "params": params, "duration_sec": round(dur, 3)}
             if a.check:
                 heard = asr(tmp)
-                m = difflib.SequenceMatcher(None, to_kana(heard), to_kana(said), autojunk=False).ratio()
-                entry["check"] = {"whisper": heard, "match": round(m, 3), "differences": diff_words(heard, said),
+                m = difflib.SequenceMatcher(None, kana(heard), ref, autojunk=False).ratio()
+                entry["check"] = {"whisper": heard, "match": round(m, 3), "differences": diff_words(heard, ref),
                                   "takes": max(1, a.takes)}
             if best is None or entry.get("check", {}).get("match", 0) > best[0].get("check", {}).get("match", 0):
                 if best:
