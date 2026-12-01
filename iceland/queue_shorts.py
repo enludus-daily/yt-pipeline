@@ -7,7 +7,8 @@ usage:
         python iceland/queue_shorts.py "<episode folder>" --record     # writes youtube_url / publish_at (JST) into shorts/<id>.json
 
 Reads <episode>/shorts/<id>.json (made by make_shorts.py): youtube.title / youtube.description ({LONG_URL} is
-replaced by long_video_url). Queue names end in _S<n>, so the iceland schedule rule "*_S[0-9]*" puts them at 12:15 JST.
+replaced by long_video_url). Queue names end in _S<n>, so the iceland schedule rule "*_S[0-9]*" puts the 4 shorts on
+the --start day at 07:30 / 12:15 / 17:30 / 21:30 JST (start = the day after the episode is published).
 Captions are burned in (no .srt); no custom thumbnail (YouTube does not use API thumbnails for Shorts).
 """
 import argparse, datetime as dt, glob, json, os, re, shutil, sys
