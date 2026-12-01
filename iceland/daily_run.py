@@ -57,6 +57,7 @@ HEAVY_BUDGET_H = 6.0
 SETTLE_MIN = 30          # scene_plan/assets must be unchanged this long before an episode is (re)built     # no new heavy step (narration / render / shorts) starts after this many hours of a run
 ORDER = ["waiting_script", "script", "narration", "assets", "rendered", "ready", "scheduled"]
 GPU_ALLOWED = ("voicevox_engine", "AivisSpeech-Engine")
+OWN_JOBS = ("voice-clone", "/tools/voice_clone/", "/yt-pipeline/iceland/")   # our own Whisper / training jobs (command line)
 
 _log_lines: list[str] = []
 
@@ -135,10 +136,14 @@ def gpu_busy() -> str | None:
     pids = [int(m.group(1)) for m in re.finditer(r"^\|\s+\d+\s+\S+\s+\S+\s+(\d+)\s+C\s+", smi, re.M)]
     busy = []
     for pid in pids:
-        q = subprocess.run(["powershell", "-NoProfile", "-Command", f"(Get-Process -Id {pid} -ErrorAction SilentlyContinue).Path"],
-                           capture_output=True, text=True).stdout.strip()
-        if not any(a in q for a in GPU_ALLOWED):
-            busy.append(q or f"pid {pid}")
+        q = subprocess.run(["powershell", "-NoProfile", "-Command",
+                            f"$p = Get-CimInstance Win32_Process -Filter 'ProcessId={pid}'; \"$($p.ExecutablePath)|$($p.CommandLine)\""],
+                           capture_output=True, text=True, encoding="utf-8", errors="replace").stdout.strip()
+        path, _, cmdline = q.partition("|")
+        norm = cmdline.replace("\\", "/").lower()
+        if any(a in path for a in GPU_ALLOWED) or any(j in norm for j in OWN_JOBS):
+            continue
+        busy.append(path or f"pid {pid}")
     return ", ".join(busy) or None
 
 
