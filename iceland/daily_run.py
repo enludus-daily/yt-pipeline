@@ -525,6 +525,48 @@ def sync_thumbnail(ep, st, dry):
         st["waiting"] = f"サムネイルの差し替えに失敗（次の実行で再試行）: {r.out[-200:]}"
 
 
+def short_metas(ep):
+    d = ep["dir"] / "shorts"
+    return [json.loads(f.read_text(encoding="utf-8")) for f in sorted(d.glob(f"{ep['code']}_S*.json"))] if d.exists() else []
+
+
+def sync_short_links(ep, st, dry):
+    """Uploaded shorts whose description does not start with "▶ 本編はこちら：<episode URL>" -> short_links.py (description only)."""
+    from short_links import HEAD
+    long_url = (st.get("youtube") or {}).get("url") or next(
+        (m["long_video_url"] for m in short_metas(ep) if str(m.get("long_video_url", "")).startswith("http")), None)
+    if not long_url:
+        return
+    todo = [m["id"] for m in short_metas(ep) if m.get("youtube_url")
+            and not (m.get("youtube") or {}).get("description", "").startswith(HEAD + long_url)]
+    if not todo:
+        return
+    if dry:
+        log(f"  would add the episode link to {todo}"); return
+    for m in short_metas(ep):   # shorts uploaded before the episode URL was known
+        if m.get("youtube_url") and m.get("long_video_url") != long_url:
+            m["long_video_url"] = long_url
+            (ep["dir"] / "shorts" / f"{m['id']}.json").write_text(json.dumps(m, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    r = run([HERE / "short_links.py", "--channel", "iceland", "--expect", CHANNEL_ID, ep["dir"]], py=PY_REPO)
+    log(f"  short descriptions {todo}: {'updated' if r.returncode == 0 else 'FAILED ' + r.out[-200:]}")
+
+
+def related_pending(eps, statuses):
+    """Shorts whose related video must be set by hand in Studio (the API cannot), minus those listed as done."""
+    from short_links import short_id
+    done_f = STATUS_DIR / "関連動画_設定済み.txt"
+    done = {short_id(l.strip()) for l in done_f.read_text(encoding="utf-8").splitlines() if l.strip() and not l.startswith("#")}         if done_f.exists() else set()
+    out = []
+    for e in eps:
+        st_url = (statuses[e["code"]].get("youtube") or {}).get("url")
+        for m in short_metas(e):
+            long_url = st_url or (m.get("long_video_url") if str(m.get("long_video_url", "")).startswith("http") else None)
+            if m.get("youtube_url") and long_url and short_id(m["youtube_url"]) not in done:
+                out.append({"code": e["code"], "short": m["id"], "short_url": m["youtube_url"], "long_url": long_url,
+                            "publish_at": m.get("publish_at")})
+    return out
+
+
 # ------------------------------------------------------------------ progress table
 def write_report(eps, statuses, cfg, dry):
     sched_p = REPO / "publish" / "scheduled-iceland.json"
@@ -558,6 +600,11 @@ def write_report(eps, statuses, cfg, dry):
     for r in rows:
         pub = r["publish_at"] and r["publish_at"] <= dt.datetime.now(JST).isoformat()
         md.append(f"| {r['code']} | {r['stage']} | {r['blocked'] or r['waiting'] or ''} | {r['publish_at'] or ''} | {played(r['code']) if pub else ''} |")
+    data["related_video_todo"] = rel = related_pending(eps, statuses)
+    md += ["", "## Studio で関連動画を手動設定してほしいショート",
+           "（API では設定できないため。設定したら、ショートの URL を 000_共通素材/status/関連動画_設定済み.txt に1行ずつ書くと、ここから消えます）", ""]
+    md += (["| ショート | ショートの URL | 関連動画に設定する本編 | 公開予定 |", "|---|---|---|---|"]
+           + [f"| {x['short']} | {x['short_url']} | {x['long_url']} | {x['publish_at'] or ''} |" for x in rel]) if rel else ["なし"]
     if data["blocked"]:
         md += ["", "## 止まっている回（要対応）"] + [f"- {b['code']}: {b['reason']}" for b in data["blocked"]]
     if dry:
@@ -611,6 +658,10 @@ def main():
                     st["waiting"] = "予約済みの後に scene_plan.json / assets が更新された（自動では上げ直さない。確認が必要）"
                 if st["stage"] == "scheduled":
                     st.pop("waiting", None); st.pop("blocked", None)
+                    try:
+                        sync_short_links(e, st, a.dry_run)
+                    except Exception as ex:
+                        log(f"{e['code']}: short link check failed: {ex}")
                     try:
                         sync_thumbnail(e, st, a.dry_run)
                     except Exception as ex:

@@ -7,7 +7,7 @@ usage:
         python iceland/queue_shorts.py "<episode folder>" --record     # writes youtube_url / publish_at (JST) into shorts/<id>.json
 
 Reads <episode>/shorts/<id>.json (made by make_shorts.py): youtube.title / youtube.description ({LONG_URL} is
-replaced by long_video_url). Queue names end in _S<n>, so the iceland schedule rule "*_S[0-9]*" puts the 4 shorts on
+replaced by long_video_url; the description always starts with "▶ 本編はこちら：<long URL>"). Queue names end in _S<n>, so the iceland schedule rule "*_S[0-9]*" puts the 4 shorts on
 the --start day at 07:30 / 12:15 / 17:30 / 21:30 JST (start = the day after the episode is published).
 Captions are burned in (no .srt); no custom thumbnail (YouTube does not use API thumbnails for Shorts).
 """
@@ -17,6 +17,8 @@ from zoneinfo import ZoneInfo
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "common"))
 import channels  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from short_links import with_long_link  # noqa: E402
 
 ap = argparse.ArgumentParser(); ap.add_argument("folder"); ap.add_argument("--dry-run", action="store_true")
 ap.add_argument("--record", action="store_true"); a = ap.parse_args()
@@ -53,7 +55,7 @@ for f in shorts:
     if "{LONG_URL}" in long_url or not long_url.startswith("http"):
         sys.exit(f"{meta['id']}: long_video_url is not set")
     yt = meta["youtube"]
-    q = {"title": yt["title"].replace("{LONG_URL}", long_url), "description": yt["description"].replace("{LONG_URL}", long_url) + "\n"}
+    q = {"title": yt["title"].replace("{LONG_URL}", long_url), "description": with_long_link(yt["description"].replace("{LONG_URL}", long_url), long_url) + "\n"}
     mp4 = os.path.join(ep, "shorts", f"{meta['id']}.mp4")
     base = os.path.join(out_dir, f"{num}_{meta['id']}")
     print(f"{os.path.basename(base)}: {q['title']}  ({meta.get('duration_sec')}s)")
