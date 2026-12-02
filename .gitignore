@@ -23,3 +23,7 @@ voice-clone/
 *.npy
 **/recordings/
 **/voice-data/
+
+# replaced uploads: keep only the json records
+publish/done/iceland/replaced/*
+!publish/done/iceland/replaced/*.json
