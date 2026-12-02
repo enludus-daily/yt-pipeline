@@ -78,6 +78,9 @@ def plan_missing(plan: dict, shorts_plan: dict | None = None, extra: list[str] =
     for s in plan.get("scenes", []):
         for t in strings(s.get("visual") or {}):
             add(t, f"scene {s.get('scene')}")
+        for bt in s.get("beats") or []:          # drawn parts of the beats (not "at": that is narration)
+            for t in strings({k: v for k, v in bt.items() if k in ("text", "runes", "gloss", "label", "headers", "rows", "readings")}):
+                add(t, f"scene {s.get('scene')} beats")
     for sh in (shorts_plan or {}).get("shorts", []):
         for k in ("hook", "card", "table"):
             for t in strings(sh.get(k)):

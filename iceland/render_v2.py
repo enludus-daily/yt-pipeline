@@ -175,6 +175,15 @@ def build_scene(ep, plan, s, r, D, clock, layout_count, shown_tables=None) -> Sc
     def place(img, cx, cy):
         return (int(cx - img.width / 2), int(cy - img.height / 2))
 
+    if s.get("beats"):               # what the narration says, on its words (beats.py)
+        import beats as BT
+        sc.layout, sc.k = "beats", (0.55 if has_bg else 0.0)
+        sc.bg = Image.blend(bg, Image.new("RGB", (W, H), hexcol(c["background"])[:3]), 0.42)
+        sc.el, sc.warn = BT.build(r["scene"], s["beats"], r, D, clock)
+        sc.has_bg = has_bg
+        sc.note = ai_note(D) if has_bg else None
+        return sc
+    sc.warn = [f"scene {r['scene']}: no beats in scene_plan (old layout)"] if sec not in ("intro", "outro") else []
     if table:
         layout = "table"
     elif runes:
@@ -327,13 +336,14 @@ def build_scene(ep, plan, s, r, D, clock, layout_count, shown_tables=None) -> Sc
             lab = text_layer(label, 46, text_col)
             el.append((t_c, None, lab, place(lab, W / 2, max(80, H / 2 - rad * 0.8 - 60))))
     sc.bg, sc.el, sc.has_bg = bg, el, has_bg
-    if has_bg:
-        an = D["layout"]["ai_note"]
-        note = text_layer(an["text"], an["size"], hexcol(c["muted"]), "Regular", shadow=False)
-        sc.note = (note, (an["x"] - 18, an["y"] - 18))
-    else:
-        sc.note = None
+    sc.note = ai_note(D) if has_bg else None
     return sc
+
+
+def ai_note(D):
+    an = D["layout"]["ai_note"]
+    note = text_layer(an["text"], an["size"], hexcol(D["colors"]["muted"]), "Regular", shadow=False)
+    return (note, (an["x"] - 18, an["y"] - 18))
 
 
 def moved_focus(bg, focus, p):
@@ -348,7 +358,7 @@ def moved_focus(bg, focus, p):
 
 
 # ------------------------------------------------------------------ the whole picture
-def render_video(ep: Path, plan: dict, tl: dict, man: dict, D: dict, out: Path, stills=None) -> dict:
+def render_video(ep: Path, plan: dict, tl: dict, man: dict, D: dict, out: Path, stills=None, check_only=False) -> dict:
     cache_f = ep / "mix" / "word_times.json"
     cache = json.loads(cache_f.read_text(encoding="utf-8")) if cache_f.exists() else {}
     clock = word_clock(ep, man, cache)
@@ -373,6 +383,13 @@ def render_video(ep: Path, plan: dict, tl: dict, man: dict, D: dict, out: Path, 
     cache_f.parent.mkdir(exist_ok=True)
     cache_f.write_text(json.dumps(cache, ensure_ascii=False), encoding="utf-8")
     order = [sg[1] for sg in segs if sg[0] == "scene"]
+    import beats as BT
+    gp = BT.gaps(tl, {no: [e[0] for e in sc.el] for no, sc in scenes.items()})
+    quality = {"longest_still": {no: {"sec": g[0], "from": g[1], "to": g[2]} for no, g in gp.items()},
+               "over_4s": [f"{no}: {g[0]}s ({g[1]}–{g[2]})" for no, g in gp.items() if g[0] > 4.0],
+               "warnings": [w for sc in scenes.values() for w in getattr(sc, "warn", [])]}
+    if check_only:
+        return quality
 
     def picture(no: str, f: int) -> Image.Image:
         sc = scenes[no]; r = sc.r
@@ -440,7 +457,7 @@ def render_video(ep: Path, plan: dict, tl: dict, man: dict, D: dict, out: Path, 
             sg = next((x for x in segs if x[0] == "scene" and x[2] <= f < x[3]), None)
             if sg:
                 frame(sg[1], f).save(out / f"still_{t:07.2f}.png")
-        return {}
+        return quality
     parts, run = [], []
     work = Path(tempfile.mkdtemp(prefix="v2_"))
 
@@ -485,7 +502,7 @@ def render_video(ep: Path, plan: dict, tl: dict, man: dict, D: dict, out: Path, 
                            "cut_in": scenes[r["scene"]].trans == "cut", "countdown_before": bool(pz and pz["countdown"]),
                            "ok": first >= r["narration_start"] - 1e-3 and scenes[r["scene"]].trans == "cut" and bool(pz and pz["countdown"])})
     lay = {no: sc.layout for no, sc in scenes.items()}
-    return {"answer_checks": checks, "layouts": lay, "layout_counts": used,
+    return {**quality, "answer_checks": checks, "layouts": lay, "layout_counts": used,
             "transitions": {no: sc.trans for no, sc in scenes.items()}}
 
 
@@ -494,6 +511,7 @@ def main():
     ap.add_argument("folder")
     ap.add_argument("--clip", default="", help="e.g. 30-90: also cut this part of the old and the new version")
     ap.add_argument("--stills", default="", help="e.g. 30,44.5: only PNG frames at these seconds (into 確認用_v2/stills)")
+    ap.add_argument("--check", action="store_true", help="only the beat times / longest still time per scene, no picture")
     a = ap.parse_args()
     ep = Path(a.folder)
     code = ep.name.rsplit("__", 1)[-1]
@@ -508,9 +526,12 @@ def main():
     D = R.load_design()
     outd = ep / "確認用_v2"
     outd.mkdir(exist_ok=True)
+    if a.check:
+        print(json.dumps(render_video(ep, plan, tl, man, D, outd, check_only=True), ensure_ascii=False, indent=1)); return
     if a.stills:
         sd = outd / "stills"; sd.mkdir(exist_ok=True)
-        render_video(ep, plan, tl, man, D, sd, stills=[float(x) for x in a.stills.split(",")])
+        q = render_video(ep, plan, tl, man, D, sd, stills=[float(x) for x in a.stills.split(",")])
+        print(json.dumps({k: q[k] for k in ("over_4s", "warnings")}, ensure_ascii=False, indent=1))
         print("stills ->", sd); return
     silent = outd / f"{code}_映像_v2.mp4"
     rep = render_video(ep, plan, tl, man, D, silent)
