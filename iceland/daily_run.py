@@ -339,6 +339,9 @@ def plan_problems(ep) -> list[str]:
         same = reused_from_other_episodes(ep)
         if same:
             probs.append("別の回と同じ背景画像: " + ", ".join(same[:4]))
+    nob = [s.get("scene") for s in plan.get("scenes", []) if s.get("section") not in ("intro", "outro") and not s.get("beats")]
+    if nob:    # what appears on which word: ChatGPT writes it, or the PC side from the script
+        probs.append(f"beats がない場面: {'、'.join(map(str, nob))}（台本から beats を書き足す：000_共通素材/scene_plan_beats_書き方.md）")
     return probs
 
 
@@ -370,10 +373,26 @@ def step_assets(ep, st, dry):
                     {"levels": (rep.get("mix") or {}).get("levels"), "answer_frames": rep.get("answer_frames"),
                      "quiz_gaps": ((rep.get("mix") or {}).get("checks") or {}).get("quiz_gaps")}}
     st["render_inputs_mtime"] = built_from
-    if r.returncode == 0 and rep.get("ok"):
-        advance(st, "rendered", f"{rep['total_sec']:.0f}s")
-    else:
-        block(st, "本編のチェック不合格: " + ("; ".join(rep.get("problems") or []) or r.out[-400:]))
+    if r.returncode or not rep.get("ok"):
+        block(st, "本編のチェック不合格: " + ("; ".join(rep.get("problems") or []) or r.out[-400:])); return
+    # the picture in the edit style of 2026-12-02 (beats on the narration's words; nothing new for > 4 s stops it)
+    r2 = run([HERE / "render_v2.py", ep["dir"], "--replace"], timeout=6 * 3600)
+    v2_p = ep["dir"] / "mix" / "v2_report.json"
+    v2 = json.loads(v2_p.read_text(encoding="utf-8")) if v2_p.exists() else {}
+    longest = v2.get("longest_still") or {}
+    st["checks"]["picture"] = {"ok": v2.get("ok"), "over_4s": v2.get("over_4s"), "warnings": (v2.get("warnings") or [])[:10],
+                               "longest_still_sec": max((x["sec"] for x in longest.values()), default=None)}
+    if r2.returncode or not v2.get("ok"):
+        why = []
+        if v2.get("over_4s"):
+            why.append("4秒を超えて新しいものが出ない場面: " + "、".join(v2["over_4s"]))
+        if v2.get("warnings"):
+            why.append("beats の問題: " + "；".join(v2["warnings"][:6]))
+        bad = [c["answer_scene"] for c in v2.get("answer_checks") or [] if not c.get("ok")]
+        if bad:
+            why.append(f"クイズの答えが早く出る: {bad}")
+        block(st, "画面のチェック不合格: " + ("; ".join(why) or r2.out[-400:])); return
+    advance(st, "rendered", f"{rep['total_sec']:.0f}s")
 
 
 def step_rendered(ep, st, dry):

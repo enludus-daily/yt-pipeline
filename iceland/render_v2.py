@@ -358,7 +358,7 @@ def moved_focus(bg, focus, p):
 
 
 # ------------------------------------------------------------------ the whole picture
-def render_video(ep: Path, plan: dict, tl: dict, man: dict, D: dict, out: Path, stills=None, check_only=False) -> dict:
+def render_video(ep: Path, plan: dict, tl: dict, man: dict, D: dict, out: Path, stills=None, check_only=False, gate=False) -> dict:
     cache_f = ep / "mix" / "word_times.json"
     cache = json.loads(cache_f.read_text(encoding="utf-8")) if cache_f.exists() else {}
     clock = word_clock(ep, man, cache)
@@ -388,8 +388,8 @@ def render_video(ep: Path, plan: dict, tl: dict, man: dict, D: dict, out: Path, 
     quality = {"longest_still": {no: {"sec": g[0], "from": g[1], "to": g[2]} for no, g in gp.items()},
                "over_4s": [f"{no}: {g[0]}s ({g[1]}–{g[2]})" for no, g in gp.items() if g[0] > 4.0],
                "warnings": [w for sc in scenes.values() for w in getattr(sc, "warn", [])]}
-    if check_only:
-        return quality
+    if check_only or (gate and (quality["over_4s"] or quality["warnings"])):
+        return {**quality, "stopped_before_render": not check_only}
 
     def picture(no: str, f: int) -> Image.Image:
         sc = scenes[no]; r = sc.r
@@ -512,6 +512,10 @@ def main():
     ap.add_argument("--clip", default="", help="e.g. 30-90: also cut this part of the old and the new version")
     ap.add_argument("--stills", default="", help="e.g. 30,44.5: only PNG frames at these seconds (into 確認用_v2/stills)")
     ap.add_argument("--check", action="store_true", help="only the beat times / longest still time per scene, no picture")
+    ap.add_argument("--replace", action="store_true",
+                    help="daily_run: after render_episode.py, replace <code>_映像.mp4 / <code>_本編.mp4 with this picture "
+                         "(audio kept); stops before drawing when a scene has no beats, a beat is not found or nothing new "
+                         "appears for more than 4 s. Report: mix/v2_report.json")
     a = ap.parse_args()
     ep = Path(a.folder)
     code = ep.name.rsplit("__", 1)[-1]
@@ -526,6 +530,22 @@ def main():
     D = R.load_design()
     outd = ep / "確認用_v2"
     outd.mkdir(exist_ok=True)
+    if a.replace:
+        rp = ep / "mix" / "v2_report.json"
+        silent = ep / f"{code}_映像_v2tmp.mp4"
+        rep = render_video(ep, plan, tl, man, D, silent, gate=True)
+        if rep.get("stopped_before_render"):
+            rep["ok"] = False
+        else:
+            final = ep / f"{code}_本編_v2tmp.mp4"
+            subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(silent), "-i", str(old), "-map", "0:v", "-map", "1:a", "-c", "copy",
+                            "-shortest", "-movflags", "+faststart", str(final)], check=True)
+            silent.replace(ep / f"{code}_映像.mp4")
+            final.replace(old)
+            rep["ok"] = all(c["ok"] for c in rep["answer_checks"])
+        rp.write_text(json.dumps(rep, ensure_ascii=False, indent=1), encoding="utf-8")
+        print(json.dumps({k: rep.get(k) for k in ("ok", "over_4s", "warnings", "answer_checks")}, ensure_ascii=False, indent=1))
+        sys.exit(0 if rep["ok"] else 3)
     if a.check:
         print(json.dumps(render_video(ep, plan, tl, man, D, outd, check_only=True), ensure_ascii=False, indent=1)); return
     if a.stills:

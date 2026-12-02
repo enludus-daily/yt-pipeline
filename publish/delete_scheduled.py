@@ -36,7 +36,12 @@ for vid in a.ids:
     if not a.dry_run:
         yt.videos().delete(id=vid).execute()
 if not a.dry_run:
-    left = yt.videos().list(part="id", id=",".join(a.ids)).execute()["items"]
+    import time
+    for _ in range(8):          # the read-back can lag a few seconds behind a delete
+        left = yt.videos().list(part="id", id=",".join(a.ids)).execute()["items"]
+        if not left:
+            break
+        time.sleep(10)
     print("still there:", [x["id"] for x in left] or "none")
     if left:
         sys.exit(1)
