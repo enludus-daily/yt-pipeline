@@ -40,6 +40,8 @@ import soundfile as sf
 from PIL import Image, ImageDraw, ImageFont
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import glyphs  # noqa: E402
 COMMON = Path(r"G:\マイドライブ\Iceland Channel\000_共通素材")
 FONT_DIR = Path.home() / "voice-clone" / "fonts"
 FPS, W, H = 30, 1920, 1080
@@ -97,12 +99,12 @@ def is_rune(c):
 
 
 def tw(s, size, weight="Bold"):
-    return sum(font(size, runic=True).getlength(c) if is_rune(c) else font(size, weight).getlength(c) for c in s)
+    return sum(glyphs.font_for(c, size, weight).getlength(c) for c in s)
 
 
 def draw_text(d, x, y, s, size, fill, weight="Bold", stroke=None, sw=0, colors=None):
     for i, c in enumerate(s):
-        f = font(size, runic=True) if is_rune(c) else font(size, weight)
+        f = glyphs.font_for(c, size, weight)    # Noto Sans JP, else Noto Sans / Symbols (fallback), runes: Runic
         d.text((x, y), c, font=f, fill=(colors[i] if colors and i < len(colors) and colors[i] else fill),
                stroke_width=sw, stroke_fill=stroke)
         x += f.getlength(c)
@@ -607,6 +609,10 @@ def main():
     ep = Path(a.folder)
     plan = json.loads((ep / "scene_plan.json").read_text(encoding="utf-8-sig"))
     man = json.loads((ep / "narration" / "myvoice" / "manifest.json").read_text(encoding="utf-8"))
+    sp = ep / "shorts" / "plan.json"
+    miss = glyphs.plan_missing(plan, json.loads(sp.read_text(encoding="utf-8")) if sp.exists() else None)
+    if miss:
+        raise SystemExit("STOP: characters with no font: " + "; ".join(f"{k} in {', '.join(v)}" for k, v in miss.items()))
     tl = build_timeline(ep, plan, man)
     if a.shorts_plan:
         old = ep / "shorts" / "plan.json"

@@ -31,6 +31,9 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont
 FONT_DIR = Path.home() / "voice-clone" / "fonts"
 JP = FONT_DIR / "NotoSansJP[wght].ttf"
 RUNIC = FONT_DIR / "NotoSansRunic-Regular.ttf"
+import sys  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import glyphs  # noqa: E402
 W, H, FPS, SR = 1080, 1920, 30, 48000
 SAFE_X0, SAFE_X1 = 150, 930           # text area (symmetric margins; right 150 px kept free)
 HOOK_Y0, HOOK_Y1 = 180, 560
@@ -50,14 +53,22 @@ def font(size, weight="Bold", runic=False):
     return f
 
 
+def pick(c, f, fr):
+    """Runes: Runic; characters Noto Sans JP lacks (ą ʀ ...): the fallback font (glyphs.py); else f."""
+    if 0x16A0 <= ord(c) <= 0x16FF:
+        return fr
+    p = glyphs.font_file(c)
+    return f if p is None or p == JP else glyphs.font_for(c, f.size, "Bold")
+
+
 def text_w(s, f, fr):
-    return sum((fr if 0x16A0 <= ord(c) <= 0x16FF else f).getlength(c) for c in s)
+    return sum(pick(c, f, fr).getlength(c) for c in s)
 
 
 def draw_line(d, xy, s, f, fr, fill, stroke, sw):
     x, y = xy
     for c in s:
-        ff = fr if 0x16A0 <= ord(c) <= 0x16FF else f
+        ff = pick(c, f, fr)
         d.text((x, y), c, font=ff, fill=fill, stroke_width=sw, stroke_fill=stroke)
         x += ff.getlength(c)
 

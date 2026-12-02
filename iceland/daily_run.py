@@ -327,6 +327,14 @@ def plan_problems(ep) -> list[str]:
         for f in [v.get("background")] + [o.get("file") if isinstance(o, dict) else o for o in v.get("overlays") or []]:
             if f and not asset_path(ep, f).exists():
                 probs.append(f"素材がない: {f}")
+    import glyphs
+    sp = ep["dir"] / "shorts" / "plan.json"
+    try:
+        miss = glyphs.plan_missing(plan, json.loads(sp.read_text(encoding="utf-8")) if sp.exists() else None)
+    except Exception:
+        miss = {}
+    if miss:   # a character no font has would be drawn as a box: stop the build
+        probs.append("表示できない文字（どのフォントにもない）: " + "；".join(f"{k} → {'、'.join(v)}" for k, v in miss.items()))
     if not probs:
         same = reused_from_other_episodes(ep)
         if same:
