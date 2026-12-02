@@ -274,7 +274,8 @@ def dhash(path: Path) -> int:
 
 
 def reused_from_other_episodes(ep) -> list[str]:
-    """Episode backgrounds that are the same picture as one in another episode's assets/ (common ones are fine)."""
+    """Backgrounds / overlays this episode's scene_plan uses that are the same picture as one another episode's
+    scene_plan uses. Only pictures in use count (old files left in assets/ do not); 000_共通素材/assets is shared."""
     mine = [asset_path(ep, f) for f in plan_assets(ep) if not is_common(f)]
     mine = [p for p in mine if p.exists() and p.suffix.lower() in (".png", ".jpg", ".jpeg")]
     if not mine:
@@ -285,8 +286,9 @@ def reused_from_other_episodes(ep) -> list[str]:
     mine = [p for p in mine if not any(bin(dhash(p) ^ c).count("1") <= 4 for c in common)]
     others = []
     for e in episodes():
-        if e["dir"] != ep["dir"] and (e["dir"] / "assets").exists():
-            others += [p for p in (e["dir"] / "assets").iterdir() if p.suffix.lower() in (".png", ".jpg", ".jpeg")]
+        if e["dir"] != ep["dir"]:
+            others += [q for q in (asset_path(e, f) for f in plan_assets(e) if not is_common(f))
+                       if q.exists() and q.suffix.lower() in (".png", ".jpg", ".jpeg")]
     hits = []
     for p in mine:
         h = dhash(p)
@@ -299,7 +301,8 @@ def reused_from_other_episodes(ep) -> list[str]:
 def inputs_mtime(ep) -> float:
     """Newest change of what the picture is built from (scene_plan.json + assets/)."""
     d = ep["dir"]
-    files = [d / "scene_plan.json"] + (list((d / "assets").rglob("*")) if (d / "assets").exists() else [])
+    files = [d / "scene_plan.json"] + ([f for f in (d / "assets").rglob("*") if "旧版" not in f.parts]
+                                        if (d / "assets").exists() else [])
     files += [asset_path(ep, f) for f in plan_assets(ep) if is_common(f)]
     return max((f.stat().st_mtime for f in files if f.exists() and f.is_file()), default=0.0)
 
@@ -426,7 +429,7 @@ def step_rendered(ep, st, dry):
     if not (d / "タイトル.txt").exists():
         probs.append("タイトル.txt がない（ChatGPT に依頼）")
     if not (d / "サムネイル.jpg").exists():
-        probs.append("サムネイル.jpg がない")
+        st["waiting"] = "サムネイル.jpg がまだない（置けば予約済みの動画に自動で反映）"
     if probs:
         block(st, "ショートのチェック不合格: " + "; ".join(probs))
     else:
@@ -473,8 +476,8 @@ def publish(eps, statuses, cfg, dry):
         if r.returncode or not e:
             block(st, f"本編のアップロード失敗: {r.out[-300:]}"); save_status(ep, st, dry); continue
         long_url = f"https://youtu.be/{e['id']}"
-        if thumb_sha:
-            st["thumbnail_sha"] = thumb_sha      # a newer file is pushed by sync_thumbnail on the next run
+        # a newer file is pushed by sync_thumbnail on the next run; "(none)": uploaded without one, push when it comes
+        st["thumbnail_sha"] = thumb_sha or "(none)"
         main_at = dt.datetime.fromisoformat(e["publishAt"].replace("Z", "+00:00")).astimezone(JST)
         sched = json.loads(sched_p.read_text())
         # shorts: long URL into their json, queue, schedule the day after the episode, upload, record
