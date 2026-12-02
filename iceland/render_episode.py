@@ -54,7 +54,9 @@ XFADE = 0.75
 def asset(ep: Path, rel: str) -> Path:
     """'assets/x.png' -> <episode>/assets/x.png; '000_共通素材/assets/x.png' -> the channel's common folder."""
     rel = rel.replace("\\", "/")
-    return COMMON.parent / rel if rel.startswith("000_共通素材/") else ep / rel
+    if "000_共通素材/" in rel:    # also "../../000_共通素材/assets/x.png"
+        return COMMON.parent / rel[rel.index("000_共通素材/"):]
+    return ep / rel
 
 
 def ceil_frame(t: float) -> float:

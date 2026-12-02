@@ -236,7 +236,13 @@ def step_script(ep, st, dry):
 
 def asset_path(ep, rel: str) -> Path:
     rel = rel.replace("\\", "/")
-    return DRIVE / rel if rel.startswith("000_共通素材/") else ep["dir"] / rel
+    if is_common(rel):    # "000_共通素材/assets/x.png" or "../../000_共通素材/assets/x.png"
+        return DRIVE / rel[rel.index("000_共通素材/"):]
+    return ep["dir"] / rel
+
+
+def is_common(rel: str) -> bool:
+    return "000_共通素材/" in rel.replace("\\", "/")
 
 
 def plan_assets(ep) -> list[str]:
@@ -269,10 +275,14 @@ def dhash(path: Path) -> int:
 
 def reused_from_other_episodes(ep) -> list[str]:
     """Episode backgrounds that are the same picture as one in another episode's assets/ (common ones are fine)."""
-    mine = [asset_path(ep, f) for f in plan_assets(ep) if not f.replace("\\", "/").startswith("000_共通素材/")]
+    mine = [asset_path(ep, f) for f in plan_assets(ep) if not is_common(f)]
     mine = [p for p in mine if p.exists() and p.suffix.lower() in (".png", ".jpg", ".jpeg")]
     if not mine:
         return []
+    # a copy of a common background (000_共通素材/assets/: quiz / table / rune pages) is meant to be shared
+    common_dir = COMMON / "assets"
+    common = {dhash(p) for p in common_dir.iterdir() if p.suffix.lower() in (".png", ".jpg", ".jpeg")} if common_dir.exists() else set()
+    mine = [p for p in mine if not any(bin(dhash(p) ^ c).count("1") <= 4 for c in common)]
     others = []
     for e in episodes():
         if e["dir"] != ep["dir"] and (e["dir"] / "assets").exists():
@@ -290,7 +300,7 @@ def inputs_mtime(ep) -> float:
     """Newest change of what the picture is built from (scene_plan.json + assets/)."""
     d = ep["dir"]
     files = [d / "scene_plan.json"] + (list((d / "assets").rglob("*")) if (d / "assets").exists() else [])
-    files += [asset_path(ep, f) for f in plan_assets(ep) if f.replace("\\", "/").startswith("000_共通素材/")]
+    files += [asset_path(ep, f) for f in plan_assets(ep) if is_common(f)]
     return max((f.stat().st_mtime for f in files if f.exists() and f.is_file()), default=0.0)
 
 
