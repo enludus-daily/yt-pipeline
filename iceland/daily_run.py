@@ -654,10 +654,10 @@ def main():
                         save_status(e, st, a.dry_run); continue
                     log(f"{e['code']}: scene_plan.json / assets changed after the build -> rebuild")
                     advance(st, "assets", "scene_plan.json / assets updated after rendering: rebuild (picture + shorts)")
-                if st["stage"] == "scheduled" and inputs_mtime(e) > st.get("render_inputs_mtime", 9e18) + 1:
-                    st["waiting"] = "予約済みの後に scene_plan.json / assets が更新された（自動では上げ直さない。確認が必要）"
                 if st["stage"] == "scheduled":
                     st.pop("waiting", None); st.pop("blocked", None)
+                    if inputs_mtime(e) > st.get("render_inputs_mtime", 9e18) + 1:
+                        st["waiting"] = "予約済みの後に scene_plan.json / assets が更新された（自動では上げ直さない。確認が必要）"
                     try:
                         sync_short_links(e, st, a.dry_run)
                     except Exception as ex:
@@ -687,6 +687,8 @@ def main():
                 publish(eps, statuses, cfg, a.dry_run)
             else:
                 log("auto_publish is false: ready episodes wait for 公開開始")
+        if not a.dry_run:   # a long run must not write the state it read hours ago: re-read every status.json now
+            statuses = {e["code"]: load_status(e) for e in eps}
         write_report(eps, statuses, cfg, a.dry_run)
         if not a.dry_run and not a.report:
             ok_mark.write_text(today)
