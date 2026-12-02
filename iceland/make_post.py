@@ -12,6 +12,8 @@ Run it where the Drive folder is synced (Google Drive for desktop). It reads, fr
                        (出典.txt, if present, is used as is instead)
   <code>_字幕.srt      final captions (uploaded with captions.insert). 仮字幕.srt is NOT uploaded (draft)
   サムネイル.jpg        thumbnail (thumbnails.set; a failure is only a warning)
+  narration/myvoice/manifest.json   if a scene has Icelandic parts (Piper / Salka), the CC BY 4.0 credit is added
+                       as the last line of the description
 and writes publish/queue/iceland/<NNN>_<code>.{mp4,json,srt,jpg}. Then:
   python publish/schedule.py --channel iceland && python publish/upload_queue.py --channel iceland
 """
@@ -20,6 +22,8 @@ import argparse, json, os, re, shutil, sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "common"))
 import channels  # noqa: E402
+
+ICELANDIC_CREDIT = "アイスランド語の発音：Piper（Talrómur 音声コーパス、CC BY 4.0）https://creativecommons.org/licenses/by/4.0/"
 
 ap = argparse.ArgumentParser(); ap.add_argument("folder"); ap.add_argument("--dry-run", action="store_true"); a = ap.parse_args()
 cfg = channels.load("iceland")
@@ -59,6 +63,10 @@ if sources is None:
 
 tpl = open(channels.rel(cfg["description_template"]), encoding="utf-8").read()
 desc = tpl.format(summary=summary, sources=sources, **cfg["vars"]).strip() + "\n"
+# Icelandic parts read by Piper (Salka): the CC BY 4.0 credit as the last line of the description
+mpath = os.path.join(ep, "narration", "myvoice", "manifest.json")
+if os.path.exists(mpath) and any(s.get("segments") for s in json.load(open(mpath, encoding="utf-8"))["scenes"].values()):
+    desc = desc.rstrip("\n") + "\n\n" + ICELANDIC_CREDIT + "\n"
 
 meta = {"title": title, "description": desc}
 out_dir = channels.rel(cfg["queue"]); base = os.path.join(out_dir, f"{num}_{code}")

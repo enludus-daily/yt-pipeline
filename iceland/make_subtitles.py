@@ -3,8 +3,8 @@
 usage (Style-Bert-VITS2 venv python: faster-whisper, numpy, soundfile, pyopenjtalk via voice_pipeline):
   python iceland/make_subtitles.py "<episode folder>" [--out <name>.srt]
 
-- Scene positions: timeline.json narration[].start. Text: narration/myvoice/manifest.json scenes[].text (the script;
-  no reading hints). Whisper text is never used for the captions, only for timing.
+- Scene positions: timeline.json narration[].start. Text: narration/myvoice/manifest.json scenes[].caption_text
+  (Icelandic marks as kana) or scenes[].text (the script; no reading hints). Whisper text is never used for the captions, only for timing.
 - Inside a scene, sentence/phrase boundaries come from Whisper word timestamps aligned to the script (kana),
   snapped to the nearest pause in the audio.
 - One caption: max 2 lines, ~20 full-width characters per line; long sentences are split at 、.
@@ -177,7 +177,8 @@ def main():
     for n in tl["narration"]:
         x, sr = sf.read(str(ep / n["file"]), dtype="float64")
         x = x if x.ndim == 1 else x.mean(1)
-        cues, nt = scene_cues(x, sr, man["scenes"][n["scene"]]["text"])
+        sc = man["scenes"][n["scene"]]
+        cues, nt = scene_cues(x, sr, sc.get("caption_text") or sc["text"])   # Icelandic parts: kana
         notes += [f"scene {n['scene']}: {m}" for m in nt]
         for u, s, e in cues:
             allc.append({"scene": n["scene"], "text": u, "vs": n["start"] + s, "ve": n["start"] + e,

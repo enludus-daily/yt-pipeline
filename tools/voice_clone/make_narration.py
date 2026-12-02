@@ -8,6 +8,14 @@
 Scenes come from the episode's ナレーション台本.txt ("NN｜time　title" header, narration text below).
 Readings are fixed in the AivisSpeech user dictionary (Drive voice/dictionary.json); characters the engine
 drops (Þ, Ð ...) are handled by voice/text_rules.json before synthesis. The script text itself is not changed.
+Icelandic in the native voice: 〔is:つづり|カタカナ〕 in the script is read by Piper (is_IS-salka-medium) instead of the
+own voice, with 0.3 s of silence around it (0.5 s between two Icelandic parts) and the level matched to the own voice.
+  〔is-letters:A Á B|ア アウ ベー〕  letters read by their Icelandic names one by one (0.4 s apart); screen: letter + kana
+  〔is-table:A Á B|ア アウ ベー〕    same, the screen only lights the letters up in the scene's table
+<episode>/narration_overrides.json {"05": [{"from": "...", "to": "..."}]} applies such marks at synthesis time without
+changing the script. Spellings Piper says badly can be respelled for the voice only: voice/icelandic_respell.json.
+manifest: scenes[].segments (Icelandic parts, times inside the scene), caption_text (marks -> kana); the Whisper check
+covers the own-voice parts only.
 Output: WAV 48 kHz / 24-bit / mono, manifest.json, and <name>_narration_full.wav (all scenes joined, for checking).
 Run with the Style-Bert-VITS2 venv python (faster-whisper is needed for --check).
 """
@@ -36,6 +44,15 @@ EPISODES_ROOT = Path(r"G:\マイドライブ\Iceland Channel")
 RULES_FILE = DRIVE_VOICE / "text_rules.json"
 GAP_SEC = 0.5                    # silence between scenes in the joined check file
 SR_OUT = 48000
+PIPER_PY = Path.home() / "voice-clone" / "piper" / "venv" / "Scripts" / "python.exe"
+PIPER_VOICE = "Piper is_IS-salka-medium (Talrómur corpus, CC BY 4.0)"
+RESPELL_FILE = DRIVE_VOICE / "icelandic_respell.json"
+GAP_IS, GAP_IS_IS, GAP_LETTER = 0.3, 0.5, 0.4
+MARK = re.compile(r"〔is(?:-(letters|table))?:([^|〕]+)\|([^〕]*)〕")
+LETTER_NAMES = {"A": "a", "Á": "á", "B": "bé", "D": "dé", "Ð": "eð", "E": "e", "É": "é", "F": "eff", "G": "gé", "H": "há",
+                "I": "i", "Í": "í", "J": "joð", "K": "ká", "L": "ell", "M": "emm", "N": "enn", "O": "o", "Ó": "ó", "P": "pé",
+                "R": "err", "S": "ess", "T": "té", "U": "u", "Ú": "ú", "V": "vaff", "X": "ex", "Y": "ypsilon",
+                "Ý": "ypsilon ý", "Þ": "þorn", "Æ": "æ", "Ö": "ö"}
 
 
 def find_episode(key: str) -> Path:
@@ -69,6 +86,148 @@ def load_rules() -> list[dict]:
     if RULES_FILE.exists():
         return json.loads(RULES_FILE.read_text(encoding="utf-8"))["rules"]
     return []
+
+
+def apply_overrides(ep: Path, n: str, text: str) -> str:
+    f = ep / "narration_overrides.json"
+    if not f.exists():
+        return text
+    for o in json.loads(f.read_text(encoding="utf-8")).get(n, []):
+        if o["from"] not in text:
+            sys.exit(f"STOP: narration_overrides.json scene {n}: text not found: {o['from'][:40]}")
+        text = text.replace(o["from"], o["to"])
+    return text
+
+
+def parse_marks(text: str) -> list[dict]:
+    """-> [{"kind": "ja", "text"} | {"kind": "is", "mode": word|letters|table, "spelling", "kana", "letters"?}]"""
+    segs, pos = [], 0
+    for m in MARK.finditer(text):
+        if m.start() > pos:
+            segs.append({"kind": "ja", "text": text[pos:m.start()]})
+        mode, sp, kn = m.group(1) or "word", m.group(2).strip(), m.group(3).strip()
+        seg = {"kind": "is", "mode": mode, "spelling": sp, "kana": kn}
+        if mode != "word":
+            toks, kanas = sp.split(), kn.split()
+            if len(toks) != len(kanas):
+                sys.exit(f"STOP: {m.group(0)}: {len(toks)} letters but {len(kanas)} kana")
+            seg["letters"] = [{"letter": t, "kana": k} for t, k in zip(toks, kanas)]
+        segs.append(seg)
+        pos = m.end()
+    if pos < len(text):
+        segs.append({"kind": "ja", "text": text[pos:]})
+    return segs
+
+
+def caption_text(text: str) -> str:
+    """Marks -> kana (captions): words joined with ・, letters with 、."""
+    def k(m):
+        return "、".join(m.group(3).split()) if m.group(1) else "・".join(m.group(3).split())
+    text = re.sub(r"〕\s*〔is", "〕、〔is", text)     # Icelandic parts back to back: 、 between them in the caption
+    return MARK.sub(k, text).replace(" ", "")
+
+
+def speakable(t: str) -> bool:
+    return bool(re.search(r"[ぁ-んァ-ヶ一-龯A-Za-z0-9々]", t))
+
+
+def respell(t: str) -> str:
+    table = json.loads(RESPELL_FILE.read_text(encoding="utf-8")).get("respell", {}) if RESPELL_FILE.exists() else {}
+    for a, b in table.items():
+        t = re.sub(rf"(?<!\w){re.escape(a)}(?!\w)", b, t)
+    return t
+
+
+def piper(texts: list[str], work: Path) -> list[np.ndarray]:
+    """Piper (Salka) -> float32 48 kHz arrays, leading/trailing silence trimmed (20 ms kept)."""
+    import librosa
+    work.mkdir(parents=True, exist_ok=True)
+    jobs = [{"text": t, "out": str(work / f"is_{i:03d}.wav")} for i, t in enumerate(texts)]
+    r = subprocess.run([str(PIPER_PY), "-X", "utf8", str(Path(__file__).parent / "icelandic_tts.py")],
+                       input=json.dumps(jobs, ensure_ascii=False), capture_output=True, text=True, encoding="utf-8")
+    if r.returncode:
+        sys.exit(f"STOP: Piper failed: {r.stderr[-400:]}")
+    out = []
+    for j in jobs:
+        x, sr = sf.read(j["out"], dtype="float32")
+        x = librosa.resample(x, orig_sr=sr, target_sr=SR_OUT)
+        db = 20 * np.log10(np.abs(x) + 1e-9)
+        on = np.where(db > db.max() - 40)[0]
+        pad = int(0.02 * SR_OUT)
+        out.append(x[max(0, on[0] - pad): on[-1] + pad] if len(on) else x)
+        Path(j["out"]).unlink()
+    return out
+
+
+def level(x: np.ndarray) -> float:
+    """Active speech level: RMS of the 10 ms frames within 30 dB of the loudest one."""
+    h = int(0.01 * SR_OUT)
+    fr = x[: len(x) // h * h].reshape(-1, h)
+    rms = np.sqrt((fr ** 2).mean(axis=1) + 1e-12)
+    act = rms[rms > rms.max() * 10 ** (-30 / 20)]
+    return float(np.sqrt((act ** 2).mean())) if len(act) else 1e-6
+
+
+def decode(wav: bytes) -> np.ndarray:
+    r = subprocess.run(["ffmpeg", "-v", "error", "-i", "pipe:0", "-ac", "1", "-ar", str(SR_OUT), "-f", "f32le", "pipe:1"],
+                       input=wav, capture_output=True, check=True)
+    return np.frombuffer(r.stdout, dtype=np.float32).copy()
+
+
+def mixed_scene(segs, rules, speed, intonation, is_audio, out: Path, n: str):
+    """One take of a scene with Icelandic parts -> (scene wav, Icelandic segments with times, own-voice-only wav,
+    reference kana of the own-voice parts, synthesis params)."""
+    sil = lambda s: np.zeros(int(round(s * SR_OUT)), dtype=np.float32)
+    ja_parts, readings, params0 = {}, [], None
+    for i, sg in enumerate(segs):
+        if sg["kind"] == "ja" and speakable(sg["text"]):
+            wav, params = synth(spoken_text(sg["text"], rules), speed, intonation)
+            readings.append(params.pop("_reading"))
+            params0 = params0 or params
+            ja_parts[i] = decode(wav)
+    target = level(np.concatenate(list(ja_parts.values()))) if ja_parts else 10 ** (-20 / 20)
+    pieces, out_segs = [], []
+    state = {"t": 0.0, "prev": None}
+
+    def add(x):
+        pieces.append(x)
+        state["t"] += len(x) / SR_OUT
+
+    def matched(x):
+        return x * min(target / level(x), 0.89 / (np.abs(x).max() + 1e-9))
+
+    ia = iter(is_audio)
+    for i, sg in enumerate(segs):
+        if sg["kind"] == "ja":
+            if i in ja_parts:
+                if state["prev"] == "is":
+                    add(sil(GAP_IS))
+                add(ja_parts[i]); state["prev"] = "ja"
+            continue
+        if state["prev"] == "ja":
+            add(sil(GAP_IS))
+        elif state["prev"] == "is":
+            add(sil(GAP_IS_IS))
+        rec = {k: v for k, v in sg.items() if k != "letters"}
+        rec["start"] = round(state["t"], 3)
+        if sg["mode"] == "word":
+            add(matched(next(ia)))
+        else:
+            rec["letters"] = []
+            for li, L in enumerate(sg["letters"]):
+                if li:
+                    add(sil(GAP_LETTER))
+                s0 = state["t"]
+                add(matched(next(ia)))
+                rec["letters"].append({**L, "start": round(s0, 3), "end": round(state["t"], 3)})
+        rec["end"] = round(state["t"], 3)
+        out_segs.append(rec); state["prev"] = "is"
+    f = out / f"_take_{n}.wav"
+    sf.write(str(f), np.concatenate(pieces), SR_OUT, subtype="PCM_24")
+    jf = out / f"_ja_{n}.wav"
+    ja = [p for k in sorted(ja_parts) for p in (ja_parts[k], sil(0.3))]
+    sf.write(str(jf), np.concatenate(ja) if ja else sil(0.5), SR_OUT, subtype="PCM_24")
+    return f, out_segs, jf, kana("".join(readings)), params0 or {}
 
 
 def spoken_text(text: str, rules) -> str:
@@ -181,7 +340,7 @@ def main():
     if a.rescore:
         for n, s in manifest["scenes"].items():
             if "check" in s and (not want or n in want):
-                q = requests.post(f"{AIVIS}/audio_query", params={"text": s.get("spoken_text") or s["text"], "speaker": STYLE_ID}).json()
+                q = requests.post(f"{AIVIS}/audio_query", params={"text": s.get("check_spoken") or s.get("spoken_text") or s["text"], "speaker": STYLE_ID}).json()
                 ref = kana("".join(m["text"] for ap in q["accent_phrases"] for m in ap["moras"]))
                 heard = s["check"]["whisper"]
                 s["check"]["match"] = round(difflib.SequenceMatcher(None, kana(heard), ref, autojunk=False).ratio(), 3)
@@ -191,6 +350,47 @@ def main():
         return
     for n, text in scenes:
         if want and n not in want:
+            continue
+        marked = apply_overrides(ep, n, text)
+        if MARK.search(marked):
+            segs = parse_marks(marked)
+            words = []
+            for sg in segs:
+                if sg["kind"] != "is":
+                    continue
+                if sg["mode"] == "word":
+                    words.append(respell(sg["spelling"]))
+                else:
+                    words += [respell(LETTER_NAMES.get(L["letter"], L["letter"])) for L in sg["letters"]]
+            is_audio = piper(words, out / "_piper")
+            f = out / f"scene_{n}.wav"
+            best = None
+            for take in range(max(1, a.takes) if a.check else 1):
+                tmp, out_segs, jf, ref, params = mixed_scene(segs, rules, a.speed, a.intonation, is_audio, out, n)
+                ja_text = "".join(sg["text"] for sg in segs if sg["kind"] == "ja")
+                entry = {"file": f.name, "text": text, "marked_text": marked if marked != text else None,
+                         "caption_text": caption_text(marked), "spoken_text": None,
+                         "check_spoken": spoken_text(ja_text, rules), "segments": out_segs,
+                         "icelandic_voice": PIPER_VOICE, "icelandic_spoken": words,
+                         "style_id": STYLE_ID, "params": params, "duration_sec": round(sf.info(str(tmp)).duration, 3)}
+                if a.check:
+                    heard = asr(jf)
+                    m = difflib.SequenceMatcher(None, kana(heard), ref, autojunk=False).ratio()
+                    entry["check"] = {"whisper": heard, "match": round(m, 3), "differences": diff_words(heard, ref),
+                                      "takes": max(1, a.takes), "scope": "own voice only (Icelandic parts excluded)"}
+                jf.unlink()
+                if best is None or entry.get("check", {}).get("match", 0) > best[0].get("check", {}).get("match", 0):
+                    if best:
+                        best[1].unlink()
+                    best = (entry, out / f"_best_{n}.wav")
+                    tmp.replace(best[1])
+                else:
+                    tmp.unlink()
+            entry, bf = best
+            bf.replace(f)
+            manifest["scenes"][n] = entry
+            print(f"scene {n}: {entry['duration_sec']:5.1f}s  Icelandic parts {len(entry['segments'])}"
+                  + (f"  match {entry['check']['match']:.3f} (own voice)" if a.check else ""), flush=True)
             continue
         said = spoken_text(text, rules)
         f = out / f"scene_{n}.wav"
@@ -221,6 +421,7 @@ def main():
         print(f"scene {n}: {dur:5.1f}s" + (f"  match {entry['check']['match']:.3f}" if a.check else ""), flush=True)
     manifest["scenes"] = dict(sorted(manifest["scenes"].items()))
     manifest["total_sec"] = round(sum(s["duration_sec"] for s in manifest["scenes"].values()), 2)
+    manifest["icelandic_voice"] = PIPER_VOICE if any(s.get("segments") for s in manifest["scenes"].values()) else None
     mpath.parent.mkdir(parents=True, exist_ok=True)
     # joined check file (scene order, GAP_SEC of silence between scenes)
     parts = []

@@ -15,6 +15,9 @@ Timeline rules: scenes back to back; after each scene its pause: none 0.6 s, loo
   (20 s) with the outro narration at its head. Starts are rounded up to frame boundaries.
 Picture: every scene is drawn as still images (background, label, title, runes in Noto Sans Runic, table, overlays,
   countdown); a scene's elements appear only from its own narration start, so an answer can never come early.
+  Icelandic parts (manifest scenes[].segments, read by Salka): while one is spoken, a card shows the spelling large
+  with the kana below (design.json emphasis colour); letters (is-letters) light up in the scene's table and show the
+  card, is-table letters only light up in the table.
 Outputs: <code>_映像.mp4 (silent, H.264 High CBR 10 Mb/s), timeline.json (the old ChatGPT one is kept as
   timeline_旧ChatGPT.json), then via mix_episode.py <code>_本編.mp4 + mix/ stems, via make_subtitles.py <code>_字幕.srt,
   and mix/render_report.json with all checks (answer frames, think time, overlaps, length, loudness).
@@ -29,6 +32,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import unicodedata
 from pathlib import Path
 
 import numpy as np
@@ -121,6 +125,15 @@ def build_timeline(ep: Path, plan: dict, man: dict) -> dict:
         t = ceil_frame(t)
         sec = s.get("section", "main")
         rec = {"scene": n, "section": sec, "start": t, "narration_start": t, "narration_end": t + dur}
+        iss = []
+        for g in man["scenes"][n].get("segments") or []:
+            g2 = {k: v for k, v in g.items() if k not in ("start", "end", "letters")}
+            g2.update(start=round(t + g["start"], 3), end=round(t + g["end"], 3))
+            if g.get("letters"):
+                g2["letters"] = [{**L, "start": round(t + L["start"], 3), "end": round(t + L["end"], 3)} for L in g["letters"]]
+            iss.append(g2)
+        if iss:
+            rec["icelandic"] = iss
         narration.append({"scene": n, "file": f"narration/myvoice/{f.name}", "start": round(t, 6)})
         if sec == "intro":
             end = t + INTRO_CLIP + INTRO_HOLD
@@ -210,8 +223,9 @@ def wrap(s, size, maxw, weight="Bold", max_lines=2):
     return None
 
 
-def scene_layers(ep, plan, s, r, D, idx, total_main):
-    """-> (background RGB, foreground RGBA with every text/rune/table element, motion strength 0..1)."""
+def scene_layers(ep, plan, s, r, D, idx, total_main, lit=None):
+    """-> (background RGB, foreground RGBA with every text/rune/table element, motion strength 0..1).
+    lit: a letter lit up (emphasis colour) in the table cells that hold single letters ("A Á B" / "a á b")."""
     c, L = D["colors"], D["layout"]
     v = s.get("visual") or {}
     bgp = v.get("background")
@@ -301,8 +315,14 @@ def scene_layers(ep, plan, s, r, D, idx, total_main):
                 col = accent if (heads and ri == 0) else (rune if any(is_rune(ch) for ch in cell) else text)
                 yy = y + (rh[ri] - len(lines) * size * 1.25) / 2
                 for ln in lines:
+                    colors = None
+                    nfc = lambda z: unicodedata.normalize("NFC", z)
+                    if lit and not (heads and ri == 0) and ln.split() and all(len(nfc(tok)) == 1 for tok in ln.split()):
+                        colors = []
+                        for tok in ln.split(" "):   # (a letter may be stored decomposed: E + combining accent)
+                            colors += [emphasis(D) if nfc(tok) in (nfc(lit), nfc(lit).lower()) else None] * len(tok) + [None]
                     centered(d, x + cw[ci] / 2, yy, ln, size if not (heads and ri == 0) else T["header_size"], col,
-                             weight="Bold" if heads and ri == 0 else "Medium")
+                             weight="Bold" if heads and ri == 0 else "Medium", colors=colors)
                     yy += size * 1.25
                 x += cw[ci]
             if ri == 0 and heads:
@@ -316,6 +336,31 @@ def scene_layers(ep, plan, s, r, D, idx, total_main):
     if has_bg and k == 0.3:   # runes / tables on a detailed picture: darken the background a bit more
         bg = Image.blend(bg, Image.new("RGB", (W, H), hexcol(c["background"])[:3]), 0.3)
     return bg, img, (k if has_bg else 0.0)
+
+
+def emphasis(D):
+    return hexcol((D.get("thumbnail") or {}).get("main_text", {}).get("emphasis") or D["colors"]["rune"])
+
+
+def is_card(img: Image.Image, D, spelling: str, kana: str, low: bool) -> Image.Image:
+    """Icelandic part being spoken: spelling large (white), kana below (emphasis colour), on a dark panel.
+    low=True (scene has a table / runes): in the lower part of the picture so the table stays visible."""
+    img = img.copy()
+    d = ImageDraw.Draw(img, "RGBA")
+    size = 150
+    while size > 60 and tw(spelling, size) > 1500:
+        size -= 6
+    ks = 64
+    while ks > 32 and tw(kana, ks, "Medium") > 1500:
+        ks -= 4
+    wbox = max(tw(spelling, size), tw(kana, ks, "Medium")) + 120
+    hbox = size * 1.25 + ks * 1.35 + 70
+    cy = 855 if low else H / 2
+    top = cy - hbox / 2
+    d.rounded_rectangle([W / 2 - wbox / 2, top, W / 2 + wbox / 2, top + hbox], radius=26, fill=hexcol(D["colors"]["panel"]))
+    centered(d, W / 2, top + 22, spelling, size, (255, 255, 255), sw=2, stroke=(0, 0, 0))
+    centered(d, W / 2, top + 30 + size * 1.25, kana, ks, emphasis(D), weight="Medium")
+    return img
 
 
 def with_overlays(fg: Image.Image, ep: Path, files) -> Image.Image:
@@ -391,7 +436,27 @@ def render_video(ep: Path, plan: dict, tl: dict, D: dict, work: Path) -> tuple[P
             t_on = r["narration_start"] if at == "start" else r["narration_end"] if at == "end" else r["narration_start"] + float(at)
             ovs.append((max(r["start"], t_on), o["file"]))
         pz = next((p for p in tl["pauses"] if p["after_scene"] == r["scene"]), None)
-        cuts = sorted({r["start"], *[t for t, _ in ovs if r["start"] < t < r["end"]], r["end"]})
+        # Icelandic parts: (t0, t1, letter to light up or None, (spelling, kana) card or None)
+        events = []
+        iss = r.get("icelandic") or []
+        for gi, g in enumerate(iss):
+            nxt = iss[gi + 1]["start"] if gi + 1 < len(iss) else r["end"]
+            if g["mode"] == "word":
+                events.append((max(r["start"], g["start"] - 0.1), min(nxt - 0.05, g["end"] + 0.3), None, (g["spelling"], "・".join(g["kana"].split()))))
+            else:
+                Ls = g["letters"]
+                for li, L in enumerate(Ls):
+                    t1 = Ls[li + 1]["start"] if li + 1 < len(Ls) else min(nxt - 0.05, L["end"] + 0.3)
+                    events.append((L["start"], t1, L["letter"], (L["letter"], L["kana"]) if g["mode"] == "letters" else None))
+        low = bool((s.get("visual") or {}).get("table") or (s.get("visual") or {}).get("runes"))
+        fg_hl = {}
+
+        def fg_for(letter):
+            if letter not in fg_hl:
+                fg_hl[letter] = scene_layers(ep, plan, s, r, D, idx, total_main, lit=letter)[1]
+            return fg_hl[letter]
+        cuts = sorted({r["start"], *[t for t, _ in ovs if r["start"] < t < r["end"]], r["end"],
+                       *[t for e in events for t in e[:2] if r["start"] < t < r["end"]]})
         if pz and pz["countdown"]:
             cs, ce = pz["start"], pz["end"]
             n = 1
@@ -405,8 +470,13 @@ def render_video(ep: Path, plan: dict, tl: dict, D: dict, work: Path) -> tuple[P
         for a, b in zip(cuts, cuts[1:]):
             if frames(b) <= frames(a):
                 continue
-            img = with_overlays(fg, ep, [f for t, f in ovs if t <= a + 1e-6])
+            ev = next((e for e in events if e[0] - 1e-6 <= a < e[1] - 1e-6), None)
+            img = with_overlays(fg_for(ev[2]) if ev and ev[2] else fg, ep, [f for t, f in ovs if t <= a + 1e-6])
             kind = "scene"
+            if ev:
+                if ev[3]:
+                    img = is_card(img, D, ev[3][0], ev[3][1], low)
+                kind = "icelandic"
             if pz and pz["countdown"] and a >= pz["start"] - 1e-6:
                 remain = pz["end"] - a
                 img = countdown(img, D, int(math.ceil(remain - 1e-6)), max(0.0, remain / pz["sec"]))
