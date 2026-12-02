@@ -195,8 +195,10 @@ def voiced_span(nar, t0, t1):
 def pieces_for(s):
     """Source ranges kept, in order (the plan's 'cut' ranges are removed)."""
     out, cur = [], s["start"]
-    for c0, c1 in sorted(s.get("cut", [])):
-        out.append((cur, c0)); cur = c1
+    for c0, c1 in sorted(s.get("cut", [])):     # cuts may touch or overlap (a skipped sentence next to think time)
+        if c0 - cur > 0.05:
+            out.append((cur, c0))
+        cur = max(cur, c1)
     out.append((cur, s["end"]))
     return out
 

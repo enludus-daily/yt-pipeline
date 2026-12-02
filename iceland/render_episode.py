@@ -591,7 +591,13 @@ def shorts_plan(ep: Path, plan: dict, tl: dict, long_url: str = "{LONG_URL}") ->
         for p in tl["pauses"]:   # quiz think time inside the short: keep 3 s
             if p["countdown"] and start < p["start"] < last["narration_start"] and p["sec"] > 3:
                 cut.append([round(p["start"], 3), round(p["start"] + p["sec"] - 3, 3)])
+        for k in sh.get("skip") or []:   # {"scene": "07", "from": 13.3, "to": 17.0 | omitted = to the scene's end}: s into its narration
+            r = by[k["scene"]]
+            b = r["narration_end"] if k.get("to") is None else r["narration_start"] + k["to"]
+            cut.append([round(r["narration_start"] + k["from"], 3), round(b, 3)])
         end = last["narration_end"]
+        for c in [c for c in cut if c[1] >= end - 0.01]:   # a skip to the very end shortens the short instead
+            end = min(end, c[0]); cut.remove(c)
         sid = f"{code}_{sh.get('id') or 'S' + str(i)}"
         out.append({"id": sid, "start": round(start, 3), "end": round(end, 3), **({"cut": cut} if cut else {}),
                     "hook": sh.get("hook", ""), **({"table": sh["extra_overlay"]} if sh.get("extra_overlay") else {}),
