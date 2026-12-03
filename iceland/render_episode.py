@@ -578,6 +578,15 @@ def frame_at(video: Path, t: float) -> np.ndarray:
     return np.asarray(Image.open(io.BytesIO(png)).convert("RGB"), dtype=np.float32)
 
 
+def yt_with_tags(ep, sh: dict) -> dict:
+    """the Short's youtube fields, the title ending in two hashtags (hashtags.py adds them when missing)"""
+    y = dict(sh.get("youtube") or {})
+    if ep is not None and y.get("title"):
+        import hashtags
+        y["title"] = hashtags.with_hashtags(y["title"], hashtags.folder_title(Path(ep).name), sh)
+    return y
+
+
 def shorts_plan(ep: Path, plan: dict, tl: dict, long_url: str = "{LONG_URL}") -> dict:
     """shorts/plan.json (make_shorts.py format) from scene_plan "shorts" and the timeline."""
     by = {r["scene"]: r for r in tl["scenes"]}
@@ -602,7 +611,7 @@ def shorts_plan(ep: Path, plan: dict, tl: dict, long_url: str = "{LONG_URL}") ->
         out.append({"id": sid, "start": round(start, 3), "end": round(end, 3), **({"cut": cut} if cut else {}),
                     "hook": sh.get("hook", ""), **({"table": sh["extra_overlay"]} if sh.get("extra_overlay") else {}),
                     "card": sh.get("end_card", ""), "thumb_at": 1.0, "publish_order": i,
-                    "youtube": sh.get("youtube", {}), "instagram": sh.get("instagram", {}), "tiktok": sh.get("tiktok", {}), "x": sh.get("x", {})})
+                    "youtube": yt_with_tags(ep, sh), "instagram": sh.get("instagram", {}), "tiktok": sh.get("tiktok", {}), "x": sh.get("x", {})})
     return {"long_video_url": long_url, "note": "made by render_episode.py --shorts-plan from scene_plan.json", "shorts": out}
 
 

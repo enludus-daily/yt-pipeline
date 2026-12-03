@@ -298,10 +298,25 @@ def reused_from_other_episodes(ep) -> list[str]:
     return hits
 
 
+AB_FILES = ("サムネイル_B.jpg", "サムネイル_C.jpg", "タイトル案.txt")
+
+
+def ab_file(f) -> bool:
+    """A/B test material for Studio's "Test & compare" (set by hand; never uploaded, never part of the picture)"""
+    return f.name in AB_FILES or f.name.startswith("サムネイル_") or f.name.startswith("タイトル案")
+
+
+def ab_info(ep) -> str:
+    """what the episode folder has for the title / thumbnail A/B test (進行表 column)"""
+    have = [n for n, f in (("サムネイルB", "サムネイル_B.jpg"), ("サムネイルC", "サムネイル_C.jpg"), ("タイトル案", "タイトル案.txt"))
+            if (ep["dir"] / f).exists()]
+    return "あり" if len(have) == 3 else "・".join(have) + ("のみ" if have else "")
+
+
 def inputs_mtime(ep) -> float:
     """Newest change of what the picture is built from (scene_plan.json + assets/)."""
     d = ep["dir"]
-    files = [d / "scene_plan.json"] + ([f for f in (d / "assets").rglob("*") if "旧版" not in f.parts]
+    files = [d / "scene_plan.json"] + ([f for f in (d / "assets").rglob("*") if "旧版" not in f.parts and not ab_file(f)]
                                         if (d / "assets").exists() else [])
     files += [asset_path(ep, f) for f in plan_assets(ep) if is_common(f)]
     return max((f.stat().st_mtime for f in files if f.exists() and f.is_file()), default=0.0)
@@ -623,7 +638,7 @@ def write_report(eps, statuses, cfg, dry):
         rows.append({"code": e["code"], "num": e["num"], "group": e["group"], "folder": e["dir"].name, "stage": st["stage"],
                      "blocked": (st.get("blocked") or {}).get("reason"), "waiting": st.get("waiting"),
                      "publish_at": sched.get(f"{e['num']}_{e['code']}"), "url": (st.get("youtube") or {}).get("url"),
-                     "updated": st.get("updated")})
+                     "updated": st.get("updated"), "ab_test": ab_info(e)})
     data = {"updated": dt.datetime.now(JST).isoformat(timespec="seconds"), "auto_publish": bool(cfg.get("auto_publish")),
             "last_scheduled_episode": mains[-1] if mains else None, "days_ahead_target": DAYS_AHEAD,
             "ready_not_scheduled": [r["code"] for r in rows if r["stage"] == "ready" and not r["blocked"]],
@@ -641,10 +656,10 @@ def write_report(eps, statuses, cfg, dry):
         return f"{int(sp.get('views', 0))}回／{'' if avp is None else f'{float(avp):.1f}%'}{'（暫定）' if ev.get('provisional') else ''}"
     md = [f"# 進行表（アイスランドのふしぎ帖）", "", f"更新：{data['updated']}　自動予約：{'オン' if data['auto_publish'] else 'オフ（公開開始の合図待ち）'}",
           f"予約済みの最後の本編：{data['last_scheduled_episode'] or 'なし'}（目標：{DAYS_AHEAD}日先まで）", "",
-          "| 回 | 段階 | 止まっている理由 / 待ち | 公開予定 | 再生数／平均視聴率 |", "|---|---|---|---|---|"]
+          "| 回 | 段階 | 止まっている理由 / 待ち | 公開予定 | A/B 案 | 再生数／平均視聴率 |", "|---|---|---|---|---|---|"]
     for r in rows:
         pub = r["publish_at"] and r["publish_at"] <= dt.datetime.now(JST).isoformat()
-        md.append(f"| {r['code']} | {r['stage']} | {r['blocked'] or r['waiting'] or ''} | {r['publish_at'] or ''} | {played(r['code']) if pub else ''} |")
+        md.append(f"| {r['code']} | {r['stage']} | {r['blocked'] or r['waiting'] or ''} | {r['publish_at'] or ''} | {r['ab_test']} | {played(r['code']) if pub else ''} |")
     data["related_video_todo"] = rel = related_pending(eps, statuses)
     md += ["", "## Studio で関連動画を手動設定してほしいショート",
            "（API では設定できないため。設定したら、ショートの URL を 000_共通素材/status/関連動画_設定済み.txt に1行ずつ書くと、ここから消えます）", ""]
