@@ -342,9 +342,7 @@ def plan_problems(ep) -> list[str]:
         same = reused_from_other_episodes(ep)
         if same:
             probs.append("別の回と同じ背景画像: " + ", ".join(same[:4]))
-    nob = [s.get("scene") for s in plan.get("scenes", []) if s.get("section") not in ("intro", "outro") and not s.get("beats")]
-    if nob:    # what appears on which word: ChatGPT writes it, or the PC side from the script
-        probs.append(f"beats がない場面: {'、'.join(map(str, nob))}（台本から beats を書き足す：000_共通素材/scene_plan_beats_書き方.md）")
+    # scenes with no beats do not stop the episode: auto_beats.py writes them from the script (step_assets)
     return probs
 
 
@@ -369,6 +367,13 @@ def step_assets(ep, st, dry):
         log("  would: render_episode.py"); return
     if not aivis_up() or not wait_gpu():
         return
+    # beats: missing scenes written from the script, more added until nothing waits more than 4 s (only additions)
+    ra = run([HERE / "auto_beats.py", ep["dir"], "--write"], timeout=3600)
+    ab_p = ep["dir"] / "mix" / "auto_beats_report.json"
+    ab = json.loads(ab_p.read_text(encoding="utf-8")) if ab_p.exists() else {}
+    st["checks"] = {**st.get("checks", {}), "auto_beats": {"started_scenes": ab.get("started_scenes"), "added": len(ab.get("added") or []),
+                                                          "left": (ab.get("left") or [])[:6], "exit": ra.returncode}}
+    built_from = inputs_mtime(ep)          # the plan auto_beats wrote is what this build is made from
     r = run([HERE / "render_episode.py", ep["dir"]], timeout=6 * 3600)
     rep_p = ep["dir"] / "mix" / "render_report.json"
     rep = json.loads(rep_p.read_text(encoding="utf-8")) if rep_p.exists() else {}

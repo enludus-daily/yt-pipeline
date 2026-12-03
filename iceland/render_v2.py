@@ -94,6 +94,8 @@ def word_clock(ep: Path, man: dict, cache: dict):
                 if t is not None and t >= after - 1e-3:
                     return t
                 pos = i + 1
+        clock.text = text                                           # auto_beats.py: which words are said when
+        clock.index_time = lambda i: time_at(len(kana(text[:i])))
         clocks[n] = clock
         return clock
     return get
