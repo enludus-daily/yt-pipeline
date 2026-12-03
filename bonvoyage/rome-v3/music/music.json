@@ -1,0 +1,52 @@
+{
+  "project": "Bon Voyage Project — Rome trip Crew recruitment video v3 (vertical, ~57 s, Japanese narration leads)",
+  "tool": {
+    "name": "Audio Studio MCP (audio-studio-mcp)",
+    "version": "1.3.1",
+    "function": "generate_audio",
+    "backend": "sa3-mlx",
+    "url": "https://github.com/kanaworksai-hue/audio-studio-mcp",
+    "license": "MIT",
+    "license_url": "https://github.com/kanaworksai-hue/audio-studio-mcp/blob/main/LICENSE"
+  },
+  "model": {
+    "name": "Stable Audio 3 Optimized (medium DiT + SAME-L autoencoder, MLX checkpoints)",
+    "reported_by_tool": "medium + same-l",
+    "huggingface_repo": "stabilityai/stable-audio-3-optimized",
+    "revision": "30cb2644da54bfa63275d1bc7f1fa67fc718680f",
+    "files": ["MLX/dit_medium_f16.npz", "MLX/same_l_encoder_f32.npz", "MLX/same_l_decoder_f32.npz", "MLX/t5gemma_f16.npz"],
+    "license_name": "Stability AI Community License",
+    "license_id_on_model_card": "stable-audio-community",
+    "license_url": "https://huggingface.co/stabilityai/stable-audio-3-optimized/blob/main/LICENSE.md",
+    "license_info_url": "https://stability.ai/license",
+    "license_notes_quoted": [
+      "Model card: \"Please note: For commercial use, please refer to https://stability.ai/license\"",
+      "LICENSE.md (Last Updated: July 5, 2024): \"this Agreement preserves free access to the Models for people or organizations generating annual revenue of less than US $1,000,000 (or local currency equivalent).\"",
+      "LICENSE.md: \"If You are using or distributing the Stability AI Materials for a Commercial Purpose, You must register with Stability AI at (https://stability.ai/community-license).\"",
+      "LICENSE.md: \"Ownership of Outputs. As between You and Stability AI, You own any outputs generated from the Models or Derivative Works to the extent permitted by applicable law.\"",
+      "Model card: text conditioning uses T5Gemma (t5gemma-b-b-ul2), \"redistributed under the Gemma Terms of Use\"."
+    ],
+    "license_sources": [
+      "audio-studio-mcp 1.3.1 README, section 'License and credits'",
+      "https://huggingface.co/stabilityai/stable-audio-3-optimized (README.md and LICENSE.md, fetched 2026-12-03)"
+    ]
+  },
+  "settings": {
+    "audio_type": "music",
+    "prompt": "Original instrumental score for a warm, intimate travel mini-documentary about meeting locals in Rome and spontaneous conversations at cafes and side streets. Understated indie acoustic / mellow jazz-folk: nylon-string guitar, soft upright bass, feather-light brushed percussion, occasional small piano accents. Starts sparse, gains gentle forward motion in the middle, resolves with an unhurried, human ending. Organic performance, warm room tone, delicate imperfections, about 100 BPM. No vocals, no lyrics, no crowd chant, no accordion, no epic orchestra, no EDM drop. Leaves space in the 1–4 kHz range for a voice-over.",
+    "prompt_used": "TrackType: Music, VocalType: Instrumental, <prompt above> (prefix added by the tool; bpm passed as a separate parameter)",
+    "negative_prompt": "vocals, singing, choir, accordion, EDM, drums heavy, trailer, orchestra hits",
+    "bpm": 100,
+    "cfg": 4.0,
+    "steps": 8,
+    "duration_seconds": 60.0,
+    "peak_ceiling_db": -1.0
+  },
+  "generated_at": "2026-12-03T10:16:51+09:00",
+  "candidates": [
+    {"file": "bgm_a.wav", "seed": 1201, "seconds": 60.0, "source": "~/AudioStudio/rome_v3_bgm_v1.wav", "integrated_lufs": -15.0, "true_peak_dbfs": -0.8},
+    {"file": "bgm_b.wav", "seed": 1202, "seconds": 60.0, "source": "~/AudioStudio/rome_v3_bgm_v2.wav", "integrated_lufs": -14.2, "true_peak_dbfs": -1.0},
+    {"file": "bgm_c.wav", "seed": 1203, "seconds": 60.0, "source": "~/AudioStudio/rome_v3_bgm_v3.wav", "integrated_lufs": -14.1, "true_peak_dbfs": -0.5}
+  ],
+  "processing": "None beyond the tool's safety ceiling (raw peaks +6 to +8 dBFS were scaled down to -1 dBFS at generation). Resampled 44.1 kHz -> 48 kHz with ffmpeg aresample (swr), 24-bit PCM stereo. No trim, fade, EQ or loudness normalization."
+}
