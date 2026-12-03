@@ -130,6 +130,20 @@ def fix_scene(s, r, D, clock, limit, log):
         if m:
             i = int(m.group(1)); beats.pop(i); fix_targets(beats, i, -1); log.append(f"{no}: mark {i} dropped (target not on its page)"); return True
         if "does not fit" in w or "reaches y" in w:
+            for i, b in enumerate(beats):      # a long row of letters / runes: rows of 8 (one item each, same timing)
+                g = b.get("runes", "").replace(" ", "") if b["show"] == "runes" and "cell" not in b else ""
+                if len(g) > 12:
+                    step, d0 = b.get("step", 0.3), b.get("delay", 0)
+                    parts = []
+                    for n in range(0, len(g), 8):
+                        p = {**b, "runes": g[n:n + 8], "delay": round(d0 + n * step, 2), "size": "small"}
+                        if n:
+                            p.pop("row", None)
+                        parts.append(p)
+                    beats[i:i + 1] = parts
+                    for _ in parts[1:]:
+                        fix_targets(beats, i + 1, +1)
+                    log.append(f"{no}: a row of {len(g)} letters split into rows of 8 (did not fit)"); return True
             for a, b in pages(beats):
                 items = [i for i in range(a, b + 1) if beats[i]["show"] in CONTENT]
                 if len(items) >= 2 and not any("cell" in beats[i] for i in items):
