@@ -1,0 +1,397 @@
+{
+ "model": {
+  "engine": "AivisSpeech Engine 1.3.0",
+  "speaker": "自分の声",
+  "style": "ノーマル",
+  "style_id": 1602557792,
+  "model_uuid": "1664c296-2b6a-55b9-862c-bb60327ada30",
+  "model_description": "v2_A run 1, 20.55 min / 161 clips, step 6944",
+  "trained_with": "Style-Bert-VITS2 2.7.0 JP-Extra (model_assets/myvoice_v2_A), the channel owner's own recordings",
+  "same_as": "Iceland Channel narration (style id 1602557792)"
+ },
+ "format": "WAV 48 kHz / 24-bit PCM / mono, head/tail silence trimmed (<= 0.1 s)",
+ "generated": "2026-12-03T12:48:24",
+ "total_sec": 41.92,
+ "lines": [
+  {
+   "id": "n01",
+   "file": "n01.wav",
+   "text": "ローマに行って、何がしたい？",
+   "spoken_text": null,
+   "original_text": null,
+   "change_note": null,
+   "params": {
+    "speedScale": 0.82,
+    "intonationScale": 1.15,
+    "pitchScale": 0.0,
+    "volumeScale": 1.0,
+    "prePhonemeLength": 0.05,
+    "postPhonemeLength": 0.05,
+    "pauseLengthScale": 1.0,
+    "tempoDynamicsScale": 1.1
+   },
+   "duration_sec": 2.12,
+   "lead_silence_sec": 0.04,
+   "tail_silence_sec": 0.04,
+   "check": {
+    "whisper": "ローマに行って何がしたい?",
+    "match": 1.0,
+    "differences": [],
+    "takes": 5
+   }
+  },
+  {
+   "id": "n02",
+   "file": "n02.wav",
+   "text": "コロッセオだって見たいし、本場のパスタも食べたい。",
+   "spoken_text": null,
+   "original_text": "コロッセオも見たいし、本場のパスタも食べたい。",
+   "change_note": "「コロッセオも」が毎回「コロッセア／コロッセは飲みたい」に聞こえたため「コロッセオだって」に変更",
+   "params": {
+    "speedScale": 0.82,
+    "intonationScale": 1.15,
+    "pitchScale": 0.0,
+    "volumeScale": 1.0,
+    "prePhonemeLength": 0.05,
+    "postPhonemeLength": 0.05,
+    "pauseLengthScale": 1.0,
+    "tempoDynamicsScale": 1.1
+   },
+   "duration_sec": 3.77,
+   "lead_silence_sec": 0.04,
+   "tail_silence_sec": 0.04,
+   "check": {
+    "whisper": "コロッセオだって見たいし、本場のパスタも食べたい。",
+    "match": 1.0,
+    "differences": [],
+    "takes": 8
+   }
+  },
+  {
+   "id": "n03",
+   "file": "n03.wav",
+   "text": "でも、僕がいちばんやりたいのは……",
+   "spoken_text": null,
+   "original_text": null,
+   "change_note": null,
+   "params": {
+    "speedScale": 0.82,
+    "intonationScale": 1.15,
+    "pitchScale": 0.0,
+    "volumeScale": 1.0,
+    "prePhonemeLength": 0.05,
+    "postPhonemeLength": 0.05,
+    "pauseLengthScale": 1.0,
+    "tempoDynamicsScale": 1.1
+   },
+   "duration_sec": 2.92,
+   "lead_silence_sec": 0.04,
+   "tail_silence_sec": 0.04,
+   "check": {
+    "whisper": "でも僕が一番やりたいのは",
+    "match": 1.0,
+    "differences": [],
+    "takes": 5
+   }
+  },
+  {
+   "id": "n04",
+   "file": "n04.wav",
+   "text": "現地の人と、しゃべること！",
+   "spoken_text": null,
+   "original_text": null,
+   "change_note": null,
+   "params": {
+    "speedScale": 0.82,
+    "intonationScale": 1.35,
+    "pitchScale": 0.02,
+    "volumeScale": 1.0,
+    "prePhonemeLength": 0.05,
+    "postPhonemeLength": 0.05,
+    "pauseLengthScale": 1.0,
+    "tempoDynamicsScale": 1.1
+   },
+   "duration_sec": 2.36,
+   "lead_silence_sec": 0.04,
+   "tail_silence_sec": 0.04,
+   "check": {
+    "whisper": "現地の人と喋ること",
+    "match": 1.0,
+    "differences": [],
+    "takes": 5
+   }
+  },
+  {
+   "id": "n05",
+   "file": "n05.wav",
+   "text": "普段、どこで遊んでるの？",
+   "spoken_text": null,
+   "original_text": null,
+   "change_note": null,
+   "params": {
+    "speedScale": 0.82,
+    "intonationScale": 1.15,
+    "pitchScale": 0.0,
+    "volumeScale": 1.0,
+    "prePhonemeLength": 0.05,
+    "postPhonemeLength": 0.05,
+    "pauseLengthScale": 1.0,
+    "tempoDynamicsScale": 1.1
+   },
+   "duration_sec": 1.935,
+   "lead_silence_sec": 0.04,
+   "tail_silence_sec": 0.04,
+   "check": {
+    "whisper": "普段どこで遊んでるの?",
+    "match": 1.0,
+    "differences": [],
+    "takes": 5
+   }
+  },
+  {
+   "id": "n06",
+   "file": "n06.wav",
+   "text": "おすすめのお店、教えて！",
+   "spoken_text": null,
+   "original_text": null,
+   "change_note": null,
+   "params": {
+    "speedScale": 0.82,
+    "intonationScale": 1.15,
+    "pitchScale": 0.0,
+    "volumeScale": 1.0,
+    "prePhonemeLength": 0.05,
+    "postPhonemeLength": 0.05,
+    "pauseLengthScale": 1.0,
+    "tempoDynamicsScale": 1.1
+   },
+   "duration_sec": 2.04,
+   "lead_silence_sec": 0.04,
+   "tail_silence_sec": 0.04,
+   "check": {
+    "whisper": "おすすめのお店教えて",
+    "match": 1.0,
+    "differences": [],
+    "takes": 5
+   }
+  },
+  {
+   "id": "n07",
+   "file": "n07.wav",
+   "text": "日本って、どんなイメージ？",
+   "spoken_text": null,
+   "original_text": null,
+   "change_note": null,
+   "params": {
+    "speedScale": 0.82,
+    "intonationScale": 1.15,
+    "pitchScale": 0.0,
+    "volumeScale": 1.0,
+    "prePhonemeLength": 0.05,
+    "postPhonemeLength": 0.05,
+    "pauseLengthScale": 1.0,
+    "tempoDynamicsScale": 1.1
+   },
+   "duration_sec": 2.435,
+   "lead_silence_sec": 0.04,
+   "tail_silence_sec": 0.04,
+   "check": {
+    "whisper": "日本ってどんなイメージ?",
+    "match": 0.88,
+    "differences": [
+     "script ニホンッテ / heard ニッポンッテ"
+    ],
+    "takes": 5
+   }
+  },
+  {
+   "id": "n08",
+   "file": "n08.wav",
+   "text": "そういう話から、ガイドブックには載ってないローマを知りたい。",
+   "spoken_text": null,
+   "original_text": null,
+   "change_note": null,
+   "params": {
+    "speedScale": 0.82,
+    "intonationScale": 1.15,
+    "pitchScale": 0.0,
+    "volumeScale": 1.0,
+    "prePhonemeLength": 0.05,
+    "postPhonemeLength": 0.05,
+    "pauseLengthScale": 1.0,
+    "tempoDynamicsScale": 1.1
+   },
+   "duration_sec": 4.605,
+   "lead_silence_sec": 0.04,
+   "tail_silence_sec": 0.04,
+   "check": {
+    "whisper": "そういう話からガイドブックには載ってないローマを知りたい",
+    "match": 1.0,
+    "differences": [],
+    "takes": 5
+   }
+  },
+  {
+   "id": "n09",
+   "file": "n09.wav",
+   "text": "出発までに、イタリア語もちょっと勉強してみたいです。",
+   "spoken_text": null,
+   "original_text": null,
+   "change_note": null,
+   "params": {
+    "speedScale": 0.82,
+    "intonationScale": 1.15,
+    "pitchScale": 0.0,
+    "volumeScale": 1.0,
+    "prePhonemeLength": 0.05,
+    "postPhonemeLength": 0.05,
+    "pauseLengthScale": 1.0,
+    "tempoDynamicsScale": 1.1
+   },
+   "duration_sec": 4.075,
+   "lead_silence_sec": 0.04,
+   "tail_silence_sec": 0.04,
+   "check": {
+    "whisper": "出発までにイタリア語もちょっと勉強してみたいです",
+    "match": 1.0,
+    "differences": [],
+    "takes": 5
+   }
+  },
+  {
+   "id": "n10",
+   "file": "n10.wav",
+   "text": "知らない場所も、知らない人も、",
+   "spoken_text": null,
+   "original_text": null,
+   "change_note": null,
+   "params": {
+    "speedScale": 0.82,
+    "intonationScale": 1.15,
+    "pitchScale": 0.0,
+    "volumeScale": 1.0,
+    "prePhonemeLength": 0.05,
+    "postPhonemeLength": 0.05,
+    "pauseLengthScale": 1.0,
+    "tempoDynamicsScale": 1.1
+   },
+   "duration_sec": 2.51,
+   "lead_silence_sec": 0.04,
+   "tail_silence_sec": 0.04,
+   "check": {
+    "whisper": "知らない場所も知らない人も",
+    "match": 1.0,
+    "differences": [],
+    "takes": 5
+   }
+  },
+  {
+   "id": "n11",
+   "file": "n11.wav",
+   "text": "一緒に飛び込める仲間がいたら、絶対おもしろい。",
+   "spoken_text": null,
+   "original_text": null,
+   "change_note": null,
+   "params": {
+    "speedScale": 0.82,
+    "intonationScale": 1.15,
+    "pitchScale": 0.0,
+    "volumeScale": 1.0,
+    "prePhonemeLength": 0.05,
+    "postPhonemeLength": 0.05,
+    "pauseLengthScale": 1.0,
+    "tempoDynamicsScale": 1.1
+   },
+   "duration_sec": 3.755,
+   "lead_silence_sec": 0.04,
+   "tail_silence_sec": 0.04,
+   "check": {
+    "whisper": "一緒に飛び込める仲間がいたら絶対面白い",
+    "match": 1.0,
+    "differences": [],
+    "takes": 5
+   }
+  },
+  {
+   "id": "n12",
+   "file": "n12.wav",
+   "text": "帰るころには、「また行きたい」だけじゃなくて、",
+   "spoken_text": null,
+   "original_text": null,
+   "change_note": null,
+   "params": {
+    "speedScale": 0.82,
+    "intonationScale": 1.15,
+    "pitchScale": 0.0,
+    "volumeScale": 1.0,
+    "prePhonemeLength": 0.05,
+    "postPhonemeLength": 0.05,
+    "pauseLengthScale": 1.0,
+    "tempoDynamicsScale": 1.1
+   },
+   "duration_sec": 3.33,
+   "lead_silence_sec": 0.04,
+   "tail_silence_sec": 0.04,
+   "check": {
+    "whisper": "帰る頃にはまた行きたいだけじゃなくて",
+    "match": 1.0,
+    "differences": [],
+    "takes": 5
+   }
+  },
+  {
+   "id": "n13",
+   "file": "n13.wav",
+   "text": "「また会いたい人ができた」って言える旅にしたい。",
+   "spoken_text": null,
+   "original_text": null,
+   "change_note": null,
+   "params": {
+    "speedScale": 0.82,
+    "intonationScale": 1.15,
+    "pitchScale": 0.0,
+    "volumeScale": 1.0,
+    "prePhonemeLength": 0.05,
+    "postPhonemeLength": 0.05,
+    "pauseLengthScale": 1.0,
+    "tempoDynamicsScale": 1.1
+   },
+   "duration_sec": 3.785,
+   "lead_silence_sec": 0.04,
+   "tail_silence_sec": 0.04,
+   "check": {
+    "whisper": "また会いたい人ができたって言えるたびにしたい",
+    "match": 1.0,
+    "differences": [],
+    "takes": 5
+   }
+  },
+  {
+   "id": "n14",
+   "file": "n14.wav",
+   "text": "ローマで、一緒に話しませんか？",
+   "spoken_text": null,
+   "original_text": null,
+   "change_note": null,
+   "params": {
+    "speedScale": 0.82,
+    "intonationScale": 1.15,
+    "pitchScale": 0.0,
+    "volumeScale": 1.0,
+    "prePhonemeLength": 0.05,
+    "postPhonemeLength": 0.05,
+    "pauseLengthScale": 1.0,
+    "tempoDynamicsScale": 1.1
+   },
+   "duration_sec": 2.28,
+   "lead_silence_sec": 0.04,
+   "tail_silence_sec": 0.04,
+   "check": {
+    "whisper": "ローマで一緒に話しませんか?",
+    "match": 1.0,
+    "differences": [],
+    "takes": 5
+   }
+  }
+ ]
+}
