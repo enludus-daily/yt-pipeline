@@ -501,9 +501,14 @@ def publish(eps, statuses, cfg, dry):
         main_at = dt.datetime.fromisoformat(e["publishAt"].replace("Z", "+00:00")).astimezone(JST)
         sched = json.loads(sched_p.read_text())
         # shorts: long URL into their json, queue, schedule the day after the episode, upload, record
+        import hashtags
+        sp_shorts = {s.get("id"): s for s in (json.loads((ep["dir"] / "scene_plan.json").read_text(encoding="utf-8-sig")).get("shorts") or [])}
         for f in sorted((ep["dir"] / "shorts").glob(f"{ep['code']}_S*.json")):
             m = json.loads(f.read_text(encoding="utf-8"))
             m["long_video_url"] = long_url
+            if (m.get("youtube") or {}).get("title"):   # Shorts made before titles got hashtags get them now
+                sh = sp_shorts.get(m["id"].rsplit("_", 1)[-1], {})
+                m["youtube"]["title"] = hashtags.with_hashtags(m["youtube"]["title"], hashtags.folder_title(ep["dir"].name), sh)
             for k in ("youtube", "instagram", "tiktok", "x"):
                 for kk, vv in (m.get(k) or {}).items():
                     if isinstance(vv, str):
