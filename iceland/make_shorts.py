@@ -144,17 +144,25 @@ def text_png(path, lines_or_text, size, y0, y1, max_lines=2, color=(255, 255, 25
     for l in lines:
         draw_line(d, (540 - text_w(l, f, fr) / 2, y), l, f, fr, color, stroke, sw)
         y += lh
+    if not inside(img) and size > 30:          # the drawn glyphs (accents, stroke) reach past the safe area: smaller
+        return text_png(path, lines_or_text, size - 4, y0, y1, max_lines, color, weight, stroke, sw, panel, True, valign)
     img.save(path)
     return size, lines
 
 
-def card_png(path, main, footer):
+def inside(img):
+    """the opaque pixels (the text; panels are translucent) are inside x SAFE_X0..SAFE_X1"""
+    xs = np.nonzero((np.asarray(img.getchannel("A")) >= 250).any(axis=0))[0]
+    return not len(xs) or (xs.min() >= SAFE_X0 and xs.max() + 1 <= SAFE_X1)
+
+
+def card_png(path, main, footer, shrink=0):
     img = Image.new("RGBA", (W, H), (8, 12, 20, 205))
     d = ImageDraw.Draw(img)
     for txt, size, y0, y1, color, weight in ((main, 76, 620, 980, (255, 236, 170), "Bold"),
                                              (footer, 48, 1040, 1220, (255, 255, 255), "Medium")):
         width = SAFE_X1 - SAFE_X0 - 16
-        s = size
+        s = size - shrink
         while True:
             f, fr = font(s, weight), font(s, runic=True)
             parts = txt.split("｜")
@@ -170,6 +178,8 @@ def card_png(path, main, footer):
         for l in lines:
             draw_line(d, (540 - text_w(l, f, fr) / 2, y), l, f, fr, color, (0, 0, 0), 4)
             y += lh
+    if not inside(img) and shrink < 40:
+        return card_png(path, main, footer, shrink + 4)
     img.save(path)
 
 
