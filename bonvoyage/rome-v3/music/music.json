@@ -48,5 +48,48 @@
     {"file": "bgm_b.wav", "seed": 1202, "seconds": 60.0, "source": "~/AudioStudio/rome_v3_bgm_v2.wav", "integrated_lufs": -14.2, "true_peak_dbfs": -1.0},
     {"file": "bgm_c.wav", "seed": 1203, "seconds": 60.0, "source": "~/AudioStudio/rome_v3_bgm_v3.wav", "integrated_lufs": -14.1, "true_peak_dbfs": -0.5}
   ],
-  "processing": "None beyond the tool's safety ceiling (raw peaks +6 to +8 dBFS were scaled down to -1 dBFS at generation). Resampled 44.1 kHz -> 48 kHz with ffmpeg aresample (swr), 24-bit PCM stereo. No trim, fade, EQ or loudness normalization."
+  "processing": "None beyond the tool's safety ceiling (raw peaks +6 to +8 dBFS were scaled down to -1 dBFS at generation). Resampled 44.1 kHz -> 48 kHz with ffmpeg aresample (swr), 24-bit PCM stereo. No trim, fade, EQ or loudness normalization.",
+  "ambiences": [
+    {
+      "file": "amb_cafe.wav",
+      "tool": "Audio Studio MCP 1.3.1, generate_audio (same tool and model as above)",
+      "model": "Stable Audio 3 Optimized (medium + same-l), stabilityai/stable-audio-3-optimized rev 30cb2644da54bfa63275d1bc7f1fa67fc718680f",
+      "license_name": "Stability AI Community License",
+      "license_url": "https://huggingface.co/stabilityai/stable-audio-3-optimized/blob/main/LICENSE.md",
+      "audio_type": "sfx",
+      "prompt": "Ambient field recording of a small outdoor cafe in a Roman side street: soft indistinct murmur of a few people talking far away (no intelligible words), espresso cups clinking on saucers, a chair scraping, light footsteps on cobblestones, gentle breeze. No music, no vocals in the foreground.",
+      "prompt_used": "TrackType: SFX, <prompt above> (prefix added by the tool)",
+      "negative_prompt": null,
+      "cfg": 1.0,
+      "steps": 8,
+      "seed": 1302,
+      "seconds": 25.0,
+      "generated_at": "2026-12-03T10:24:23+09:00",
+      "source": "~/AudioStudio/rome_v3_amb_cafe_v2.wav",
+      "integrated_lufs": -32.6,
+      "peak_dbfs": -8.5,
+      "selection": "Picked from seeds 1301-1302. Seed 1302 was the cleanest: in 5-second chunks, Whisper large-v3-turbo returned only its usual no-speech filler (\"Thank you.\") for every chunk."
+    },
+    {
+      "file": "amb_street.wav",
+      "tool": "Audio Studio MCP 1.3.1, generate_audio (same tool and model as above)",
+      "model": "Stable Audio 3 Optimized (medium + same-l), stabilityai/stable-audio-3-optimized rev 30cb2644da54bfa63275d1bc7f1fa67fc718680f",
+      "license_name": "Stability AI Community License",
+      "license_url": "https://huggingface.co/stabilityai/stable-audio-3-optimized/blob/main/LICENSE.md",
+      "audio_type": "sfx",
+      "prompt": "Quiet evening ambience in an old European city street: distant footsteps on cobblestones, faint swallows chirping, a far-off scooter passing once, soft wind. No music, no voices.",
+      "prompt_used": "TrackType: SFX, <prompt above> (prefix added by the tool)",
+      "negative_prompt": null,
+      "cfg": 1.0,
+      "steps": 8,
+      "seed": 1312,
+      "seconds": 25.0,
+      "generated_at": "2026-12-03T10:25:04+09:00",
+      "source": "~/AudioStudio/rome_v3_amb_street_v2.wav",
+      "integrated_lufs": -31.1,
+      "peak_dbfs": -7.4,
+      "selection": "Picked from seeds 1311-1312. Seed 1311 was rejected because Whisper returned a varied phrase (\"Nice to meet you\") in its 20-25 s chunk. Seed 1312 got the same no-speech filler on every chunk."
+    }
+  ],
+  "ambience_checks": "No silence below -60 dB longer than 1 s, no clipping (flat factor 0). Mean spectral flatness about 0.25-0.28, against 0.14 for bgm_c, so the takes read as noise-like rather than tonal (no music). Resampled to 48 kHz 24-bit only; no other processing."
 }
