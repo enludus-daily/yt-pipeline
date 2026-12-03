@@ -156,6 +156,14 @@ def inside(img):
     return not len(xs) or (xs.min() >= SAFE_X0 and xs.max() + 1 <= SAFE_X1)
 
 
+NOTE = re.compile(r"\s*[（(][^）)]*(強調|表示|伏せ|ハイライト|目立た)[^）)]*[）)]")
+
+
+def table_text(t: str) -> str:
+    """the extra_overlay as shown: notes to the editor in brackets ("（強調なし）", "（正解表示なし）") are not drawn"""
+    return NOTE.sub("", t).strip()
+
+
 def card_png(path, main, footer, shrink=0):
     img = Image.new("RGBA", (W, H), (8, 12, 20, 205))
     d = ImageDraw.Draw(img)
@@ -278,7 +286,7 @@ def make(ep: Path, plan: dict, s: dict, work: Path):
     ov.append((p, 0, body))
     if s.get("table"):
         p = work / f"{s['id']}_table.png"
-        items = s["table"].split()
+        items = table_text(s["table"]).split()
         text_png(p, ["　".join(items[:3]), "　".join(items[3:])], 52, 410, 575, color=(255, 255, 255),
                  weight="Medium", sw=4, panel=(0, 0, 0, 140), fit=True)
         ov.append((p, 0, body))
