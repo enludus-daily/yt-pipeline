@@ -81,7 +81,15 @@ def main():
                     r["description"] = r.get("description", "").replace(old, new)
                 rec.write_text(json.dumps(r, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         if not a.dry_run:
+            before = sp.stat().st_mtime
             sp.write_text(json.dumps(plan, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+            # only titles changed: the build is still up to date (daily_run must not report "updated after scheduling")
+            stp = ep / "status.json"
+            if stp.exists():
+                st = json.loads(stp.read_text(encoding="utf-8"))
+                if st.get("render_inputs_mtime", 0) >= before - 1:
+                    st["render_inputs_mtime"] = sp.stat().st_mtime
+                    stp.write_text(json.dumps(st, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
     print(json.dumps(rows, ensure_ascii=False, indent=1))
 
 
