@@ -94,7 +94,7 @@ ffmpeg -i picture.mp4 -i audio/mix.wav -map 0:v -map 1:a -c:v copy -c:a aac -b:a
 - 画像はすべて AI 生成のイメージ。実際の旅行・現地取材の映像ではない（動画内にも明記）。
 - 実在の人物へのインタビューとして見せていない（声は本人のナレーションのみ）。
 - Bon Voyage Project の公式ロゴは使っていない（文字で「Bon Voyage Project」と表記のみ）。
-- Stable Audio 3（Stability AI Community License）: 年間売上 100 万ドル未満の個人・団体は無料で利用可。**商用目的での利用・配布には Stability AI への登録が必要**（https://stability.ai/community-license）。生成物の権利は利用者に帰属。応募動画やSNS公開が「商用目的」に当たるかは未確認なので、必要なら登録しておくと安全。テキスト条件付けに使われる T5Gemma は Gemma Terms of Use。
+- Stable Audio 3（Stability AI Community License）: 年間売上 100 万ドル未満の個人・団体は無料で利用可。**商用目的での利用・配布には Stability AI への登録が必要**（https://stability.ai/community-license）。生成物の権利は利用者に帰属。本作は本人の確認により非商用（2026-12-03、本人談: 「商用目的じゃない」）。そのため登録は不要と判断。将来、商用で使う場合は登録が必要。テキスト条件付けに使われる T5Gemma は Gemma Terms of Use。
 - Bon Voyage Project 側の応募規約（AI 生成素材・AI 音声の扱い）は未確認。提出前に応募画面で確認が必要。
 
 ## 7. 応募について
