@@ -1,0 +1,4 @@
+Large files are split into 45 MB parts (GitHub's 100 MB file limit). Rejoin before uploading:
+  PowerShell:  cmd /c copy /b BonVoyage_Rome_v3.mp4.part00+BonVoyage_Rome_v3.mp4.part01+BonVoyage_Rome_v3.mp4.part02 BonVoyage_Rome_v3.mp4
+  bash:        cat BonVoyage_Rome_v3.mp4.part* > BonVoyage_Rome_v3.mp4
+Same for BonVoyage_Rome_v3_project.zip. Check against SHA256SUMS.
