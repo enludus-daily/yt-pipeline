@@ -2,7 +2,8 @@
 
 usage:
   python iceland/short_titles.py --channel iceland --expect UCkqEt8iVfqKm3O92cLzewfg titles.json [--dry-run]
-titles.json: {"<episode folder>": {"S1": "new title", ...}, ...}
+titles.json: {"<episode folder>": {"S1": "new title", "S2": {"title": "...", "replace": [["old", "new"]]}, ...}, ...}
+  ("replace": text replaced in the description; "title" may be left out to keep it)
 
 For each Short: the video is checked to belong to --expect, snippet.title is set (description / tags / category /
 status kept), read back, and the new title is written to <episode>/shorts/<id>.json, the scene_plan.json shorts
@@ -35,7 +36,8 @@ def main():
         num = ep.name.split("_", 1)[0]
         sp = ep / "scene_plan.json"
         plan = json.loads(sp.read_text(encoding="utf-8-sig"))
-        for sid, title in titles.items():
+        for sid, want in titles.items():
+            want = want if isinstance(want, dict) else {"title": want}
             f = ep / "shorts" / f"{code}_{sid}.json"
             m = json.loads(f.read_text(encoding="utf-8"))
             vid = short_id(m["youtube_url"])
@@ -43,29 +45,40 @@ def main():
             if v["snippet"]["channelId"] != a.expect:
                 sys.exit(f"STOP: {vid} belongs to {v['snippet']['channelId']}")
             sn = v["snippet"]
+            title = want.get("title", sn["title"])
+            desc = sn["description"]
+            for old, new in want.get("replace", []):
+                if old not in desc:
+                    sys.exit(f"STOP: {code}_{sid}: {old!r} is not in the description")
+                desc = desc.replace(old, new)
             if a.dry_run:
-                print(f"{code}_{sid} {vid}: {sn['title']!r} -> {title!r}"); continue
-            if sn["title"] != title:
-                body = {k: sn[k] for k in ("categoryId", "tags", "defaultLanguage", "defaultAudioLanguage", "description") if k in sn}
-                body["title"] = title
+                print(f"{code}_{sid} {vid}: {sn['title']!r} -> {title!r}" + (f"\n  description -> {desc!r}" if desc != sn["description"] else "")); continue
+            if sn["title"] != title or sn["description"] != desc:
+                body = {k: sn[k] for k in ("categoryId", "tags", "defaultLanguage", "defaultAudioLanguage") if k in sn}
+                body["title"], body["description"] = title, desc
                 yt.videos().update(part="snippet", body={"id": vid, "snippet": body}).execute()
             for _ in range(8):   # the read right after an update can still return the old snippet
                 v2 = yt.videos().list(part="snippet,status", id=vid).execute()["items"][0]
-                if v2["snippet"]["title"] == title:
+                if v2["snippet"]["title"] == title and v2["snippet"]["description"] == desc:
                     break
                 time.sleep(3)
-            same = (v2["snippet"]["description"] == sn["description"] and v2["snippet"].get("tags") == sn.get("tags")
-                    and v2["status"] == v["status"])
+            same = v2["snippet"].get("tags") == sn.get("tags") and v2["status"] == v["status"]
             rows.append({"short": f"{code}_{sid}", "id": vid, "title": v2["snippet"]["title"], "title_ok": v2["snippet"]["title"] == title,
+                         "description_ok": v2["snippet"]["description"] == desc, "description": v2["snippet"]["description"],
                          "others_unchanged": same, "publishAt": v2["status"].get("publishAt"), "privacy": v2["status"]["privacyStatus"]})
             m.setdefault("youtube", {})["title"] = title
+            m["youtube"]["description"] = v2["snippet"]["description"]
             f.write_text(json.dumps(m, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
             for s in plan.get("shorts") or []:
                 if s.get("id") == sid:
                     s.setdefault("youtube", {})["title"] = title
+                    for old, new in want.get("replace", []):
+                        s["youtube"]["description"] = s["youtube"].get("description", "").replace(old, new)
             rec = Path(ROOT) / "publish" / "done" / "iceland" / f"{num}_{code}_{sid}.json"
             if rec.exists():
                 r = json.loads(rec.read_text(encoding="utf-8")); r["title"] = title
+                for old, new in want.get("replace", []):
+                    r["description"] = r.get("description", "").replace(old, new)
                 rec.write_text(json.dumps(r, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         if not a.dry_run:
             sp.write_text(json.dumps(plan, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
