@@ -244,14 +244,49 @@ def fix_targets(beats, at, d):
                 b["target"] += d
 
 
-def fit_shorts(plan, tl, clock, log, most=38.5):
-    """a Short longer than ~40 s: its last scene ends a sentence earlier (scene_plan shorts "skip"), until it fits"""
+def grow_short(sh, p, body, by, order, clock, log, least, most):
+    """a Short under ~20 s: the next scene is added, up to the end of its first sentence(s) that reach ~22 s"""
+    last = sh["scenes"][-1]
+    k = order.index(last) + 1
+    if k >= len(order) or by[order[k]]["section"] in ("intro", "outro"):
+        log.append(f"short {sh.get('id')}: {body + 1.4:.1f}s, too short and no next scene to add"); return
+    nxt = by[order[k]]
+    gap = nxt["narration_start"] - p["end"]
+    cl = clock(nxt["scene"])
+    dur = nxt["narration_end"] - nxt["narration_start"]
+    for i, ch in enumerate(cl.text):
+        if ch not in "。！？":
+            continue
+        t = cl.index_time(i + 1)
+        if t is None:
+            continue
+        t = min(t + 0.4, dur)
+        total = body + gap + t + 1.4
+        if total + 1.1 > most:
+            break
+        if total >= least + 2:
+            sh["scenes"] = sh["scenes"] + [nxt["scene"]]
+            if dur - t > 0.3:
+                sh["skip"] = [{"scene": nxt["scene"], "from": round(t, 2), "note": f"「{cl.text[i - 11:i + 1]}」まで（20秒以上にする）"}]
+            log.append(f"short {sh.get('id')}: {body + 1.4:.1f}s -> + scene {nxt['scene']} up to 「{cl.text[max(0, i - 11):i + 1]}」 (~{total:.1f}s)")
+            return
+    log.append(f"short {sh.get('id')}: {body + 1.4:.1f}s, too short and the next scene does not fit")
+
+
+def fit_shorts(plan, tl, clock, log, most=38.5, least=20.0):
+    """a Short longer than ~40 s: its last scene ends a sentence earlier (scene_plan shorts "skip"), until it fits;
+    a Short under ~20 s gets the start of the next scene (grow_short)"""
     by = {r["scene"]: r for r in tl["scenes"]}
+    order = [r["scene"] for r in tl["scenes"]]
     for sh in plan.get("shorts") or []:
         if sh.get("skip"):
             continue
         p = R.shorts_plan(None, {"shorts": [sh]}, tl)["shorts"][0]
-        length = p["end"] - p["start"] - sum(b - a for a, b in p.get("cut", [])) + 2.5     # + the end card
+        body = p["end"] - p["start"] - sum(b - a for a, b in p.get("cut", []))
+        length = body + 2.5     # + the end card (upper estimate; the made Short is about body + 1.4 s)
+        if body + 1.4 < least:
+            grow_short(sh, p, body, by, order, clock, log, least, most)
+            continue
         if length <= most:
             continue
         last = by[sh["scenes"][-1]]
