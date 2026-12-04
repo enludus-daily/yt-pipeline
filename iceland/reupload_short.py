@@ -62,6 +62,8 @@ def main():
         if not at or at <= dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"):
             sys.exit(f"STOP: the publish time {at} is not in the future")
         title = a.title or sn["title"]
+        if st["privacyStatus"] == "public" and title == sn["title"] and not a.hook:
+            sys.exit(f"STOP: {name} is public: re-upload it only with a new --title or --hook (never the same content again)")
         print(f"{name}: old {old} ({st['privacyStatus']}) -> new at {at} title {title!r}" + (f" hook {a.hook!r}" if a.hook else ""), flush=True)
         if a.dry_run:
             continue

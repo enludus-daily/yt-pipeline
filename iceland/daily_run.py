@@ -616,6 +616,34 @@ def sync_short_links(ep, st, dry):
     log(f"  short descriptions {todo}: {'updated' if r.returncode == 0 else 'FAILED ' + r.out[-200:]}")
 
 
+ZERO_VIEW_HOURS = 12
+
+
+def zero_view_shorts(eps):
+    """Public Shorts with 0 views ZERO_VIEW_HOURS after their publish time (published within the last 7 days).
+    Only listed in 進行表 "要対応": whether to re-upload is decided by hand (iceland/reupload_short.py, with a new
+    hook or title - never the same content again)."""
+    from short_links import short_id
+    now = dt.datetime.now(JST)
+    cand = []
+    for e in eps:
+        for m in short_metas(e):
+            if not (m.get("youtube_url") and m.get("publish_at")):
+                continue
+            t = dt.datetime.fromisoformat(m["publish_at"])
+            if now - dt.timedelta(days=7) <= t <= now - dt.timedelta(hours=ZERO_VIEW_HOURS):
+                cand.append({"short": m["id"], "url": m["youtube_url"], "id": short_id(m["youtube_url"]), "publish_at": m["publish_at"]})
+    if not cand:
+        return []
+    r = run([HERE / "video_stats.py", *[c["id"] for c in cand]], py=PY_REPO)
+    try:
+        line = next(l for l in reversed(r.out.splitlines()) if '{"' in l)     # the log lines carry a time prefix
+        stats = json.loads(line[line.index("{"):])
+    except Exception:
+        log(f"  view counts not read: {r.out[-200:]}"); return []
+    return [c for c in cand if stats.get(c["id"], {}).get("privacy") == "public" and stats[c["id"]]["views"] == 0]
+
+
 def related_pending(eps, statuses):
     """Shorts whose related video must be set by hand in Studio (the API cannot), minus those listed as done."""
     from short_links import short_id
@@ -670,8 +698,14 @@ def write_report(eps, statuses, cfg, dry):
            "（API では設定できないため。設定したら、ショートの URL を 000_共通素材/status/関連動画_設定済み.txt に1行ずつ書くと、ここから消えます）", ""]
     md += (["| ショート | ショートの URL | 関連動画に設定する本編 | 公開予定 |", "|---|---|---|---|"]
            + [f"| {x['short']} | {x['short_url']} | {x['long_url']} | {x['publish_at'] or ''} |" for x in rel]) if rel else ["なし"]
+    data["zero_view_shorts"] = zero = zero_view_shorts(eps)
+    if data["blocked"] or zero:
+        md += ["", "## 要対応"]
     if data["blocked"]:
-        md += ["", "## 止まっている回（要対応）"] + [f"- {b['code']}: {b['reason']}" for b in data["blocked"]]
+        md += ["", "### 止まっている回"] + [f"- {b['code']}: {b['reason']}" for b in data["blocked"]]
+    if zero:
+        md += ["", f"### 公開から{ZERO_VIEW_HOURS}時間たっても再生0回のショート（上げ直すかは本人が決める。上げ直すときは見出しかタイトルを変える）"]
+        md += [f"- {z['short']}：{z['url']}（公開 {z['publish_at'][:16].replace('T', ' ')}）" for z in zero]
     if dry:
         log("report (dry run):\n" + "\n".join(md)); return
     STATUS_DIR.mkdir(parents=True, exist_ok=True)
