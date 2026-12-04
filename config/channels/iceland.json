@@ -46,12 +46,12 @@
       {
         "match": "*_S[0-9]*",
         "times": [
-          "07:30",
+          "10:00",
           "12:15",
           "17:30",
           "21:30"
         ],
-        "_doc": "shorts (queue names like 001_R01_S1): 4 per episode, all on the day after the episode is published, at 07:30 / 12:15 / 17:30 / 21:30 JST (S1..S4); schedule them with --start <the day after the episode's publish date>"
+        "_doc": "shorts (queue names like 001_R01_S1): 4 per episode, all on the day after the episode is published, at 10:00 / 12:15 / 17:30 / 21:30 JST (S1..S4; S1 was 07:30 until 2026-12-04); schedule them with --start <the day after the episode's publish date>"
       },
       {
         "match": "*",

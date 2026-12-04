@@ -16,7 +16,7 @@ Stages (<episode>/status.json "stage"; one step per episode per run):
                                overlaps, length, -14 LUFS / -1 dBTP)
   rendered  -> ready           make_shorts.py from scene_plan "shorts" (4); checks (20-40 s, loudness, text area)
   ready     -> scheduled       only when config/channels/iceland.json "auto_publish" is true: upload in publish
-                               order (episode 19:00, its 4 shorts the next day 07:30/12:15/17:30/21:30) until
+                               order (episode 19:00, its 4 shorts the next day 10:00/12:15/17:30/21:30) until
                                the episodes are scheduled 7 days ahead; URLs and times written back
 A failed check stops only that episode ("blocked" + reason); remove "blocked" from status.json (or fix the input
 and run again: inputs newer than the block are retried automatically). GPU steps (Whisper) wait for the GPU when

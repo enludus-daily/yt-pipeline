@@ -7,7 +7,7 @@ whose match (a filename pattern) fits the video decides its slot times. Each slo
   enludus-apps (default, as before): America/New_York, day<N>-* at 12:00 ET, everything else at 16:00 ET
       (winter: 12:00 ET = 9:00 PT = 02:00 JST next day; 16:00 ET = 06:00 JST next day)
   iceland: Asia/Tokyo, episodes 19:00 JST; shorts (names *_S<n>, e.g. 001_R01_S1) the day after the episode:
-      07:30 / 12:15 / 17:30 / 21:30 JST (use --start <that day>)
+      10:00 / 12:15 / 17:30 / 21:30 JST (use --start <that day>)
 Slots already used are read from the channel's scheduled_log (publish/scheduled.json for the default channel,
 publish/scheduled-iceland.json for iceland), kept in the repo.
 Writes privacyStatus "private" + publishAt into each queued .json, so YouTube publishes it on time by itself.
