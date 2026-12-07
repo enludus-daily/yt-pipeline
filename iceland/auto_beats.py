@@ -29,7 +29,7 @@ import render_episode as R  # noqa: E402
 import render_v2 as V  # noqa: E402
 import beats as BT  # noqa: E402
 
-CONTENT = ("text", "runes", "table")
+CONTENT = ("text", "runes", "table", "circle")
 PUNCT = "。、！？!?「」『』（）()…・"
 
 
@@ -126,7 +126,7 @@ def fix_scene(s, r, D, clock, limit, log):
         m = re.search(r"beat (\d+): 「(.*?)」 not found", w)
         if m:
             i = int(m.group(1)); beats[i].pop("at", None); log.append(f"{no}: 「{m.group(2)}」 not in the narration -> after the beat before"); return True
-        m = re.search(r"beat (\d+): (mark|read) target", w)
+        m = re.search(r"beat (\d+): (mark|read|swap) target", w)
         if m:
             i = int(m.group(1)); beats.pop(i); fix_targets(beats, i, -1); log.append(f"{no}: mark {i} dropped (target not on its page)"); return True
         if "does not fit" in w or "reaches y" in w:
@@ -253,7 +253,7 @@ def fix_scene(s, r, D, clock, limit, log):
 def fix_targets(beats, at, d):
     """mark / read targets after inserting (d=+1: the new beat is beats[at]) or removing (d=-1) the beat at `at`"""
     for j, b in enumerate(beats):
-        if b["show"] in ("mark", "read") and isinstance(b.get("target"), int) and not (d > 0 and j == at):
+        if b["show"] in ("mark", "read", "swap") and isinstance(b.get("target"), int) and not (d > 0 and j == at):
             if (d > 0 and b["target"] >= at) or (d < 0 and b["target"] > at):
                 b["target"] += d
 

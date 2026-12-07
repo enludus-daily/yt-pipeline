@@ -610,7 +610,7 @@ def shorts_plan(ep: Path, plan: dict, tl: dict, long_url: str = "{LONG_URL}") ->
         sid = f"{code}_{sh.get('id') or 'S' + str(i)}"
         out.append({"id": sid, "start": round(start, 3), "end": round(end, 3), **({"cut": cut} if cut else {}),
                     "hook": sh.get("hook", ""), **({"table": sh["extra_overlay"]} if sh.get("extra_overlay") else {}),
-                    "card": sh.get("end_card", ""), "thumb_at": 1.0, "publish_order": i,
+                    "card": sh.get("end_question") or sh.get("end_card", ""), "thumb_at": 1.0, "publish_order": i,
                     "youtube": yt_with_tags(ep, sh), "instagram": sh.get("instagram", {}), "tiktok": sh.get("tiktok", {}), "x": sh.get("x", {})})
     return {"long_video_url": long_url, "note": "made by render_episode.py --shorts-plan from scene_plan.json", "shorts": out}
 

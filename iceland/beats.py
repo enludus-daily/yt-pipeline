@@ -8,11 +8,17 @@ scene_plan.json, per scene (next to "visual"):
     {"at": "...", "show": "table", "headers": [...], "rows": [[...], ...], "step": 0.9 | "row_at": ["...", ...]},
     {"at": "...", "show": "mark",  "target": <index of an earlier beat>, "index": <letter in it>, "kind": "ring|underline|strike"},
     {"at": "...", "show": "read",  "target": <index of a runes beat>, "readings": [["t","d"], ...], "step": 0.75},
+    {"at": "...", "show": "circle", "runes": "ᛁᛋ", "step": 0.4, "label": "氷", "upright": false},
+    {"at": "...", "show": "swap",  "target": <index of a circle beat>, "runes": "ᛏᚱᛁᚠᛅ", "step": 0.3, "label": "降雪"},
     {"at": "...", "show": "clear"}                       # a new page: what is on screen goes away
   ]
   "at": a piece of the narration text, exactly as written; the beat appears when it is said (Whisper word times),
         searching after the previous beat. "delay": seconds after that. "row": true = on the same line as the
         previous beat. "cell": [row, column | "all"] = a grid page (two or three columns to compare).
+  "circle": the channel's own plain ring (one thin line, a small start mark at the top); the runes go round it from the
+        top, clockwise, one by one ("step"), each turned with the ring (bottom toward the centre; "upright": true keeps
+        them upright); "label" in the middle. "mark" with "index" rings one letter of it (the word shown at that time).
+        "swap": the letters of the circle go away and the new runes come in one by one on the same ring.
   Items of a page are laid out together (centred, above the caption area) and appear one by one.
 
 Every scene except intro / outro should show something new at least every 4 s (gaps() measures it).
@@ -119,6 +125,41 @@ def measure(it: Item, k: float, C, reads):
             it.parts.append((int(wtot / 2 - im.width / 2), int(y + 10), im, "label"))
             y += im.height + 10
         it.w, it.h = int(wtot), int(y)
+    elif kind == "circle":
+        R = int(225 * k)
+        words = [(b["runes"], b.get("label"))] + [(w["runes"], w.get("label")) for w in getattr(it, "swaps", [])]
+        size = int(min(150, 2 * math.pi * R / max(6, max(len(w[0]) for w in words)) * 0.62) * max(k, 0.5))
+        half = R + 50
+        it.w = it.h = 2 * half
+        c = half
+        ringim = Image.new("RGBA", (2 * half, 2 * half), (0, 0, 0, 0))
+        sh = Image.new("RGBA", ringim.size, (0, 0, 0, 0))
+        ImageDraw.Draw(sh).ellipse([c - R, c - R, c + R, c + R], outline=(0, 0, 0, 200), width=12)
+        ringim.alpha_composite(sh.filter(ImageFilter.GaussianBlur(6)))
+        dr = ImageDraw.Draw(ringim)
+        dr.ellipse([c - R, c - R, c + R, c + R], outline=C["text"][:3] + (215,), width=max(3, int(5 * k)))
+        m = max(10, int(16 * k))                       # the start mark: a small triangle on the ring, pointing down
+        dr.polygon([(c - m, c - R - m * 2 - 4), (c + m, c - R - m * 2 - 4), (c, c - R - 4)], fill=C["accent"])
+        it.parts = [(0, 0, ringim, "ring")]
+        rg = R - size * 0.62                            # letters inside the ring
+        it.words = []
+        for runes, label in words:
+            parts, boxes = [], []
+            g = list(runes)
+            for n, ch in enumerate(g):
+                th = 2 * math.pi * n / len(g)
+                gi = tight(layer(ch, size, C["rune"], "Bold"))
+                if not b.get("upright"):
+                    gi = gi.rotate(-math.degrees(th), resample=Image.BICUBIC, expand=True)
+                x, y = c + rg * math.sin(th), c - rg * math.cos(th)
+                parts.append((int(x - gi.width / 2), int(y - gi.height / 2), gi, ("glyph", n)))
+                boxes.append((x - gi.width / 2, y - gi.height / 2, x + gi.width / 2, y + gi.height / 2))
+            if label:
+                li = tight(layer(label, max(30, int(56 * k)), C["text"], "Bold"))
+                parts.append((int(c - li.width / 2), int(c - li.height / 2), li, "label"))
+            it.words.append((parts, boxes))
+        it.parts += it.words[0][0]
+        it.glyph_boxes = it.words[0][1]
     elif kind == "table":
         heads, rows = b.get("headers") or [], b["rows"]
         ncol = max(len(x) for x in ([heads] if heads else []) + rows)
@@ -150,6 +191,28 @@ def measure(it: Item, k: float, C, reads):
         it.w = it.h = 0
 
 
+def circled(r):
+    """a row with one circle and other items: (circle, the others) -- they stand in a column right of it"""
+    cs = [i for i in r if i.b["show"] == "circle"]
+    if len(cs) == 1 and len(r) > 1:
+        return cs[0], [i for i in r if i is not cs[0]]
+    return None
+
+
+def row_w(r):
+    if circled(r):
+        ci, col = circled(r)
+        return ci.w + GAP_X + max(i.w for i in col)
+    return sum(i.w for i in r) + GAP_X * (len(r) - 1)
+
+
+def row_h(r):
+    if circled(r):
+        ci, col = circled(r)
+        return max(ci.h, sum(i.h for i in col) + GAP_Y * (len(col) - 1))
+    return max([i.h for i in r] + [0])
+
+
 def layout(page, k, C, reads):
     """page: [Item] (text / runes / table) -> positions (x, y) per item, total height; at scale k."""
     for it in page:
@@ -168,8 +231,8 @@ def layout(page, k, C, reads):
                 rows[-1].append(it)
             else:
                 rows.append([it])
-        too_wide = any(sum(i.w for i in r) + GAP_X * (len(r) - 1) > 1700 for r in rows)
-    heights = [max([i.h for i in r] + [0]) for r in rows]
+        too_wide = any(row_w(r) > 1700 for r in rows)
+    heights = [row_h(r) for r in rows]
     total = sum(heights) + GAP_Y * max(0, len([h for h in heights if h]) - 1)
     pos = {}
     top = max(TOP, min(440 - total / 2, BOTTOM - total))
@@ -180,6 +243,14 @@ def layout(page, k, C, reads):
                 c = it.b["cell"][1]
                 cx = W / 2 if c == "all" else W / 2 + (c - (ncol - 1) / 2) * colw
                 pos[it.idx] = (int(cx - it.w / 2), int(y + hgt / 2 - it.h / 2))
+        elif circled(r):                                  # a circle with its text items in one column to its right
+            ci, col = circled(r)
+            x = W / 2 - row_w(r) / 2
+            pos[ci.idx] = (int(x), int(y + hgt / 2 - ci.h / 2))
+            ch = sum(i.h for i in col) + GAP_Y * (len(col) - 1)
+            yy = y + hgt / 2 - ch / 2
+            for it in col:
+                pos[it.idx] = (int(x + ci.w + GAP_X), int(yy)); yy += it.h + GAP_Y
         else:
             wsum = sum(i.w for i in r) + GAP_X * (len(r) - 1)
             x = W / 2 - wsum / 2
@@ -242,7 +313,23 @@ def build(scene_no, beats, r, D, clock):
     reads = {b["target"] for b in beats if b["show"] == "read"}
     el = []
     for idxs, t_end in pages:
-        items = {i: Item(beats[i], i) for i in idxs if beats[i]["show"] in ("text", "runes", "table")}
+        items = {i: Item(beats[i], i) for i in idxs if beats[i]["show"] in ("text", "runes", "table", "circle")}
+        swaps = {}                                      # circle index -> [swap beat indices] (this page, in order)
+        for i in idxs:
+            if beats[i]["show"] == "swap":
+                if beats[i].get("target") in items and beats[beats[i]["target"]]["show"] == "circle":
+                    swaps.setdefault(beats[i]["target"], []).append(i)
+                else:
+                    warn.append(f"scene {scene_no} beat {i}: swap target {beats[i].get('target')} is not a circle on this page")
+        for ci, sw in swaps.items():
+            items[ci].swaps = [beats[j] for j in sw]
+
+        def word_at(ci, t):                             # which word of circle ci is shown at time t
+            w = 0
+            for n, j in enumerate(swaps.get(ci, [])):
+                if times[j] <= t + 1e-6:
+                    w = n + 1
+            return w
         k = 1.0
         for _ in range(6):
             pos, total, wide = layout(list(items.values()), k, C, reads)
@@ -255,10 +342,15 @@ def build(scene_no, beats, r, D, clock):
             b, t0 = beats[i], times[i]
             if i in items:
                 it = items[i]; ox, oy = pos[i]
-                n = len(b.get("runes", "")) if b["show"] == "runes" else len(b.get("rows", []))
-                ts = seq(b, t0, n) if b["show"] in ("runes", "table") and (b.get("step", None) != 0 or b.get("row_at")) else [t0] * max(1, n)
+                n = len(b.get("runes", "")) if b["show"] in ("runes", "circle") else len(b.get("rows", []))
+                ts = seq(b, t0, n) if b["show"] in ("runes", "table", "circle") and (b.get("step", None) != 0 or b.get("row_at")) else [t0] * max(1, n)
                 last = ts[-1] if ts else t0
+                off = times[swaps[i][0]] if swaps.get(i) else t_end    # a circle's first word goes at its first swap
                 for dx, dy, img, which in it.parts:
+                    if b["show"] == "circle" and which != "ring":
+                        ton = ts[which[1]] if isinstance(which, tuple) else last
+                        el.append((ton, off, img, (ox + dx, oy + dy)))
+                        continue
                     if isinstance(which, tuple) and which[0] in ("glyph", "gloss", "row"):
                         ton = ts[which[1]]
                     elif which == "label":
@@ -273,8 +365,9 @@ def build(scene_no, beats, r, D, clock):
                     warn.append(f"scene {scene_no} beat {i}: mark target {b['target']} is not on this page"); continue
                 ox, oy = tgt.pos
                 kind = b.get("kind", "ring" if "index" in b else "underline")
-                if kind == "ring" and tgt.glyph_boxes:
-                    gb = tgt.glyph_boxes[int(b.get("index", 0))]
+                boxes = tgt.words[word_at(tgt.idx, t0)][1] if getattr(tgt, "words", None) else tgt.glyph_boxes
+                if kind == "ring" and boxes:
+                    gb = boxes[min(int(b.get("index", 0)), len(boxes) - 1)]
                     im, (dx, dy) = ring(gb, C["accent"])
                     el.append((t0, t_end, im, (ox + dx, oy + dy)))
                 elif kind == "strike":
@@ -285,6 +378,20 @@ def build(scene_no, beats, r, D, clock):
                     im = Image.new("RGBA", (tgt.w, 14), (0, 0, 0, 0))
                     ImageDraw.Draw(im).rounded_rectangle([6, 2, tgt.w - 6, 12], radius=5, fill=C["accent"])
                     el.append((t0, t_end, im, (ox, oy + tgt.h - 4)))
+            elif b["show"] == "swap":
+                ci = b.get("target")
+                if ci not in swaps or i not in swaps[ci]:
+                    continue
+                tgt = items[ci]
+                ox, oy = tgt.pos
+                n_sw = swaps[ci].index(i)
+                parts, _ = tgt.words[n_sw + 1]
+                nxt = swaps[ci][n_sw + 1] if n_sw + 1 < len(swaps[ci]) else None
+                off = times[nxt] if nxt is not None else t_end
+                ts = seq(b, t0 + 0.25, len(b["runes"]))
+                for dx, dy, img, which in parts:
+                    ton = ts[which[1]] if isinstance(which, tuple) else ts[-1]
+                    el.append((ton, off, img, (ox + dx, oy + dy)))
             elif b["show"] == "read":
                 tgt = items.get(b["target"])
                 if not tgt or not tgt.glyph_boxes:

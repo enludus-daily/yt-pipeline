@@ -12,7 +12,8 @@ Writes shorts/<id>.mp4 (H.264 High 10 Mb/s, AAC 48 kHz stereo, -14 LUFS / <= -1 
 
 Layout: top 0-180 empty (app UI), hook 180-560 (S2: hook + rune table), source video 16:9 at 600-1208,
 captions 1260-1560 (burned in), nothing below 1570 or in the right 150 px (text kept inside x 150-930),
-blurred source as background. Last 1.5 s: end card. Fonts: Noto Sans JP + Noto Sans Runic (SIL OFL 1.1).
+blurred source as background. Last 2.2 s (1.5 s when the short would pass 39.8 s): end card = a question
+only the main video answers (scene_plan shorts end_question, else end_card) and "→ 本編で". Fonts: Noto Sans JP + Noto Sans Runic (SIL OFL 1.1).
 """
 from __future__ import annotations
 
@@ -39,9 +40,9 @@ SAFE_X0, SAFE_X1 = 150, 930           # text area (symmetric margins; right 150 
 HOOK_Y0, HOOK_Y1 = 180, 560
 VID_Y = 600                            # 1080x608 video band: 600-1208
 SUB_Y0, SUB_Y1 = 1260, 1560
-CARD_SEC, BGM_FADE = 1.5, 0.5
+CARD_SEC, CARD_LONG, BGM_FADE = 1.5, 2.2, 0.5   # the end card: 2.2 s when the short stays under 39.8 s
 HEAD_PAD, TAIL_PAD = 0.05, 0.35        # around the first/last voice of the cut
-FOOTER = "続きは本編で｜アイスランドのふしぎ帖"
+FOOTER = "→ 本編で"   # under the card's question (a question only the main video answers)
 
 
 # ---------------------------------------------------------------- text images
@@ -245,7 +246,8 @@ def make(ep: Path, plan: dict, s: dict, work: Path):
     s = dict(s, start=max(s["start"], v0 - HEAD_PAD), end=min(s["end"], v1 + TAIL_PAD))
     pieces = pieces_for(s)
     body = sum(b - a for a, b in pieces)
-    total = body + CARD_SEC
+    card_sec = CARD_LONG if body + CARD_LONG <= 39.8 else CARD_SEC
+    total = body + card_sec
 
     # ---------- audio from the stems
     def cut(x):
@@ -263,7 +265,7 @@ def make(ep: Path, plan: dict, s: dict, work: Path):
     vo = cut(nar)[:, None].repeat(2, axis=1)
     fx = cut(se)
     bg = cut(bgm)
-    tail = bgm[int(s["end"] * SR):int((s["end"] + CARD_SEC) * SR)].copy()   # BGM goes on under the card
+    tail = bgm[int(s["end"] * SR):int((s["end"] + card_sec) * SR)].copy()   # BGM goes on under the card
     bg = np.concatenate([bg, tail])
     n = len(bg)
     vo = np.pad(vo, ((0, n - len(vo)), (0, 0))); fx = np.pad(fx, ((0, n - len(fx)), (0, 0)))
@@ -334,7 +336,7 @@ def make(ep: Path, plan: dict, s: dict, work: Path):
     for i, (a, b) in enumerate(pieces):
         ins += ["-ss", f"{a:.3f}", "-t", f"{b - a:.3f}", "-i", str(src)]
         fc.append(f"[{i}:v]setpts=PTS-STARTPTS,fps={FPS}[p{i}]")
-    fc.append("".join(f"[p{i}]" for i in range(len(pieces))) + f"concat=n={len(pieces)}:v=1:a=0,tpad=stop_mode=clone:stop_duration={CARD_SEC}[v]")
+    fc.append("".join(f"[p{i}]" for i in range(len(pieces))) + f"concat=n={len(pieces)}:v=1:a=0,tpad=stop_mode=clone:stop_duration={card_sec}[v]")
     subprocess.run(["ffmpeg", "-v", "error", "-y", *ins, "-filter_complex", ";".join(fc), "-map", "[v]",
                     "-c:v", "libx264", "-preset", "veryfast", "-crf", "12", "-pix_fmt", "yuv420p", str(base)], check=True)
     ins = ["-i", str(base)] + sum([["-loop", "1", "-i", str(o[0])] for o in ov], []) + ["-i", str(wav)]

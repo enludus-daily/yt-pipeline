@@ -18,6 +18,9 @@ Stages (<episode>/status.json "stage"; one step per episode per run):
   ready     -> scheduled       only when config/channels/iceland.json "auto_publish" is true: upload in publish
                                order (episode 19:00, its 4 shorts the next day 10:00/12:15/17:30/21:30) until
                                the episodes are scheduled 7 days ahead; URLs and times written back
+status.json "hold": "<reason>" builds the episode up to ready but never schedules it (e.g. R41 until its letters are
+checked against the film); "publish_first": true schedules it before the other ready episodes, on the earliest free
+day, even past the 7-day horizon.
 A failed check stops only that episode ("blocked" + reason); remove "blocked" from status.json (or fix the input
 and run again: inputs newer than the block are retried automatically). GPU steps (Whisper) wait for the GPU when
 another program (Enludus image generation) computes on it, and are postponed to the next run if it stays busy.
@@ -464,8 +467,11 @@ def publish(eps, statuses, cfg, dry):
         mains = [dt.datetime.fromisoformat(v) for k, v in sched.items() if not re.search(r"_S\d+$", k)]
         return max(mains).date() if mains else None
     horizon = dt.datetime.now(JST).date() + dt.timedelta(days=DAYS_AHEAD)
-    todo = [e for e in eps if statuses[e["code"]]["stage"] == "ready" and not statuses[e["code"]].get("blocked")]
-    if not todo or (last_main() and last_main() >= horizon):
+    todo = [e for e in eps if statuses[e["code"]]["stage"] == "ready" and not statuses[e["code"]].get("blocked")
+            and not statuses[e["code"]].get("hold")]
+    todo.sort(key=lambda e: not statuses[e["code"]].get("publish_first"))     # stable: publish order otherwise
+    first = any(statuses[e["code"]].get("publish_first") for e in todo)
+    if not todo or (last_main() and last_main() >= horizon and not first):
         log(f"publish: nothing to do (ready {len(todo)}, scheduled until {last_main()}, horizon {horizon})"); return
     if dry:
         log(f"publish: would schedule {[e['code'] for e in todo]} up to {horizon}"); return
@@ -480,9 +486,9 @@ def publish(eps, statuses, cfg, dry):
                 return e
         return None
     for ep in todo:
-        if last_main() and last_main() >= horizon:
-            break
         st = statuses[ep["code"]]
+        if last_main() and last_main() >= horizon and not st.get("publish_first"):
+            break
         name = f"{ep['num']}_{ep['code']}"
         log(f"publish {name}")
         thumb = ep["dir"] / "サムネイル.jpg"
@@ -669,12 +675,13 @@ def write_report(eps, statuses, cfg, dry):
     for e in eps:
         st = statuses[e["code"]]
         rows.append({"code": e["code"], "num": e["num"], "group": e["group"], "folder": e["dir"].name, "stage": st["stage"],
-                     "blocked": (st.get("blocked") or {}).get("reason"), "waiting": st.get("waiting"),
+                     "blocked": (st.get("blocked") or {}).get("reason"),
+                     "waiting": " / ".join(x for x in (f"保留（予約しない）：{st['hold']}" if st.get("hold") else "", st.get("waiting") or "") if x) or None,
                      "publish_at": sched.get(f"{e['num']}_{e['code']}"), "url": (st.get("youtube") or {}).get("url"),
                      "updated": st.get("updated"), "ab_test": ab_info(e)})
     data = {"updated": dt.datetime.now(JST).isoformat(timespec="seconds"), "auto_publish": bool(cfg.get("auto_publish")),
             "last_scheduled_episode": mains[-1] if mains else None, "days_ahead_target": DAYS_AHEAD,
-            "ready_not_scheduled": [r["code"] for r in rows if r["stage"] == "ready" and not r["blocked"]],
+            "ready_not_scheduled": [r["code"] for r in rows if r["stage"] == "ready" and not r["blocked"] and not statuses[r["code"]].get("hold")],
             "blocked": [{"code": r["code"], "reason": r["blocked"]} for r in rows if r["blocked"]], "episodes": rows}
     def played(code):
         """views / average view percentage of the published episode (status/analytics/episodes/<code>.json)."""
