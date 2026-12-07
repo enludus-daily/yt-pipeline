@@ -667,6 +667,19 @@ def related_pending(eps, statuses):
 
 
 # ------------------------------------------------------------------ progress table
+THUMB_MISSING = "サムネイル.jpg がまだない"
+
+
+def stale_waiting(ep, st):
+    """a "waiting" note that no longer holds: the サムネイル.jpg note was written when the episode reached ready and
+    nothing re-checked it after the file came (ready episodes have no step of their own)"""
+    w = st.get("waiting")
+    if w and w.startswith(THUMB_MISSING) and (ep["dir"] / "サムネイル.jpg").exists():
+        st.pop("waiting", None)
+        return True
+    return False
+
+
 def write_report(eps, statuses, cfg, dry):
     sched_p = REPO / "publish" / "scheduled-iceland.json"
     sched = json.loads(sched_p.read_text()) if sched_p.exists() else {}
@@ -674,6 +687,7 @@ def write_report(eps, statuses, cfg, dry):
     rows = []
     for e in eps:
         st = statuses[e["code"]]
+        stale_waiting(e, st)
         rows.append({"code": e["code"], "num": e["num"], "group": e["group"], "folder": e["dir"].name, "stage": st["stage"],
                      "blocked": (st.get("blocked") or {}).get("reason"),
                      "waiting": " / ".join(x for x in (f"保留（予約しない）：{st['hold']}" if st.get("hold") else "", st.get("waiting") or "") if x) or None,
@@ -752,6 +766,9 @@ def main():
                 st = statuses[e["code"]]
                 if a.only and e["code"] != a.only:
                     continue
+                if stale_waiting(e, st):
+                    log(f"{e['code']}: サムネイル.jpg is there now (the waiting note is cleared)")
+                    save_status(e, st, a.dry_run)
                 if st["stage"] == "waiting_script" and (e["dir"] / "ナレーション台本_編集用.txt").exists():
                     advance(st, "script")
                 if st["stage"] in ("rendered", "ready") and inputs_mtime(e) > st.get("render_inputs_mtime", 0) + 1:

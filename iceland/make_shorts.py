@@ -8,7 +8,9 @@ Reads <episode>/shorts/plan.json:
     "hook": "...", "table": "ᚠ=F ...", "card": "...", "thumb_at": 2.0, "publish_order": 1,
     "youtube": {...}, "instagram": {...}, "tiktok": {...}, "x": {...}}]}
 and <code>_映像.mp4 (silent picture), mix/<code>_narration|bgm|se.wav (stems), <code>_字幕.srt, timeline.json.
-Writes shorts/<id>.mp4 (H.264 High 10 Mb/s, AAC 48 kHz stereo, -14 LUFS / <= -1 dBTP), <id>.json, <id>_thumb.jpg.
+Writes shorts/<id>.mp4 (H.264 High 10 Mb/s, AAC 48 kHz stereo, -14 LUFS / <= -1 dBTP), <id>.json, <id>_thumb.jpg
+(cover: the moment whose picture shows the most drawn content -- runes, tables, words -- before a quiz answer, with the
+hook and no captions; --cover-only remakes just the covers).
 
 Layout: top 0-180 empty (app UI), hook 180-560 (S2: hook + rune table), source video 16:9 at 600-1208,
 captions 1260-1560 (burned in), nothing below 1570 or in the right 150 px (text kept inside x 150-930),
@@ -166,7 +168,7 @@ def table_text(t: str) -> str:
 
 
 def card_png(path, main, footer, shrink=0):
-    img = Image.new("RGBA", (W, H), (8, 12, 20, 205))
+    img = Image.new("RGBA", (W, H), (8, 12, 20, 244))      # nearly opaque: the frozen frame's text must not show through
     d = ImageDraw.Draw(img)
     for txt, size, y0, y1, color, weight in ((main, 76, 620, 980, (255, 236, 170), "Bold"),
                                              (footer, 48, 1040, 1220, (255, 255, 255), "Medium")):
@@ -231,8 +233,72 @@ def to_short(t, pieces):
     return None
 
 
+# ---------------------------------------------------------------- cover image (<id>_thumb.jpg)
+def static_overlays(s, work, body):
+    """hook (+ table) pngs, shown from 0 to the card"""
+    ov = []
+    hook_y1 = 400 if s.get("table") else HOOK_Y1
+    p = work / f"{s['id']}_hook.png"
+    text_png(p, s["hook"], 88, HOOK_Y0, hook_y1, max_lines=2, color=(255, 236, 170))
+    ov.append((p, 0, body))
+    if s.get("table"):
+        p = work / f"{s['id']}_table.png"
+        items = table_text(s["table"]).split()
+        text_png(p, ["　".join(items[:3]), "　".join(items[3:])], 52, 410, 575, color=(255, 255, 255),
+                 weight="Medium", sw=4, panel=(0, 0, 0, 140), fit=True)
+        ov.append((p, 0, body))
+    return ov
+
+
+def answer_in_short(tl, s, pieces):
+    """short time where a quiz answer starts (the cover must come before it), or None"""
+    think_after = {p["after_scene"] for p in tl.get("pauses", []) if p.get("countdown")}
+    order = [n["scene"] for n in tl["narration"]]
+    ts = [to_short(n["start"], pieces) for i, n in enumerate(tl["narration"])
+          if i and order[i - 1] in think_after and s["start"] < n["start"] < s["end"]]
+    ts = [t for t in ts if t is not None]
+    return min(ts) if ts else None
+
+
+def cover_time(src, pieces, body, before=None):
+    """the moment of the short whose source picture shows the most drawn content (runes, tables, words): sharp edges
+    in the drawing area, held for at least ~0.5 s (not a fade); never after `before` (a quiz answer)"""
+    fps, sw, sh = 4, 480, 270
+    y0, y1 = int(70 * sh / 1080), int(815 * sh / 1080)
+    scores, acc = [], 0.0
+    for a, b in pieces:
+        raw = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{a:.3f}", "-t", f"{b - a:.3f}", "-i", str(src),
+                              "-vf", f"fps={fps},scale={sw}:{sh},format=gray", "-f", "rawvideo", "-"], capture_output=True).stdout
+        fr = np.frombuffer(raw, dtype=np.uint8)
+        n = len(fr) // (sw * sh)
+        fr = fr[:n * sw * sh].reshape(n, sh, sw).astype(np.int16)[:, y0:y1]
+        for i in range(n):
+            g = fr[i]
+            e = (np.abs(np.diff(g, axis=1)) > 45).sum() + (np.abs(np.diff(g, axis=0)) > 45).sum()
+            scores.append((acc + (i + 0.5) / fps, a + (i + 0.5) / fps, int(e)))
+        acc += b - a
+    lim = min(body - 0.3, before - 0.15 if before is not None else 1e9)
+    ok = [x for x in scores if 0.5 <= x[0] <= lim] or scores[:1]
+    held = [(min(y[2] for y in scores if abs(y[0] - x[0]) <= 0.26), x) for x in ok]
+    best = max(held, key=lambda h: (h[0], -h[1][0]))[1]
+    return best[0], best[1]
+
+
+def make_cover(src, src_t, static, out):
+    """cover = the short's frame at src_t with hook / table, without captions or the card"""
+    ins = ["-ss", f"{src_t:.3f}", "-i", str(src)] + sum([["-i", str(o[0])] for o in static], [])
+    g = [f"[0:v]split[a][b]",
+         f"[a]scale=-2:{H},crop={W}:{H},boxblur=40:2,eq=brightness=-0.18:saturation=0.8[bg]",
+         f"[b]scale={W}:-2[fg]",
+         f"[bg][fg]overlay=0:{VID_Y}[l0]"]
+    for i in range(1, len(static) + 1):
+        g.append(f"[l{i - 1}][{i}:v]overlay=0:0[l{i}]")
+    subprocess.run(["ffmpeg", "-v", "error", "-y", *ins, "-filter_complex", ";".join(g), "-map", f"[l{len(static)}]",
+                    "-frames:v", "1", "-q:v", "2", str(out)], check=True)
+
+
 # ---------------------------------------------------------------- one short
-def make(ep: Path, plan: dict, s: dict, work: Path):
+def make(ep: Path, plan: dict, s: dict, work: Path, cover_only=False):
     code = ep.name.rsplit("__", 1)[-1]
     out_dir = ep / "shorts"
     nar, _ = sf.read(str(ep / "mix" / f"{code}_narration.wav"), dtype="float64")
@@ -248,6 +314,12 @@ def make(ep: Path, plan: dict, s: dict, work: Path):
     body = sum(b - a for a, b in pieces)
     card_sec = CARD_LONG if body + CARD_LONG <= 39.8 else CARD_SEC
     total = body + card_sec
+    src = ep / f"{code}_映像.mp4"
+    if cover_only:
+        thumb = ep / "shorts" / f"{s['id']}_thumb.jpg"
+        t, src_t = cover_time(src, pieces, body, answer_in_short(tl, s, pieces))
+        make_cover(src, src_t, static_overlays(s, work, body), thumb)
+        return {"id": s["id"], "cover_at": round(t, 2), "cover": str(thumb)}
 
     # ---------- audio from the stems
     def cut(x):
@@ -281,17 +353,8 @@ def make(ep: Path, plan: dict, s: dict, work: Path):
                     "-c:a", "pcm_f32le", str(wav)], check=True)   # ceiling -1.5 dBFS at 4x oversampling
 
     # ---------- overlays
-    ov = []   # (png, t0, t1)
-    hook_y1 = 400 if s.get("table") else HOOK_Y1
-    p = work / f"{s['id']}_hook.png"
-    text_png(p, s["hook"], 88, HOOK_Y0, hook_y1, max_lines=2, color=(255, 236, 170))
-    ov.append((p, 0, body))
-    if s.get("table"):
-        p = work / f"{s['id']}_table.png"
-        items = table_text(s["table"]).split()
-        text_png(p, ["　".join(items[:3]), "　".join(items[3:])], 52, 410, 575, color=(255, 255, 255),
-                 weight="Medium", sw=4, panel=(0, 0, 0, 140), fit=True)
-        ov.append((p, 0, body))
+    ov = static_overlays(s, work, body)   # (png, t0, t1)
+    static = list(ov)
     # captions, re-wrapped for the vertical frame
     think_after = {p["after_scene"] for p in tl.get("pauses", []) if p.get("countdown")}
     order = [n["scene"] for n in tl["narration"]]
@@ -360,7 +423,8 @@ def make(ep: Path, plan: dict, s: dict, work: Path):
     from scipy.signal import resample_poly
     lufs, tp = meter.integrated_loudness(y), 20 * np.log10(np.abs(resample_poly(y, 4, 1, axis=0)).max())
     thumb = out_dir / f"{s['id']}_thumb.jpg"
-    subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", f"{s.get('thumb_at', 1.0):.3f}", "-i", str(out), "-frames:v", "1", "-q:v", "2", str(thumb)], check=True)
+    cover_at, src_t = cover_time(src, pieces, body, answer_in_short(tl, s, pieces))   # content on screen, no captions
+    make_cover(src, src_t, static, thumb)
     dur = float(pr["format"]["duration"])
     meta_path = out_dir / f"{s['id']}.json"
     old = json.loads(meta_path.read_text(encoding="utf-8")) if meta_path.exists() else {}
@@ -383,13 +447,14 @@ def make(ep: Path, plan: dict, s: dict, work: Path):
     v = next(x for x in pr["streams"] if x["codec_type"] == "video")
     return {"id": s["id"], "duration_sec": round(dur, 2), "lufs": round(lufs, 2), "true_peak_db": round(tp, 2),
             "video": f"{v['width']}x{v['height']} {v['avg_frame_rate']} {v['codec_name']} {v.get('profile')} {int(v.get('bit_rate', 0)) / 1e6:.1f} Mb/s",
-            "captions": k, "source": meta["source"], "text_bbox": bb}
+            "captions": k, "source": meta["source"], "text_bbox": bb, "cover_at": round(cover_at, 2)}
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("folder")
     ap.add_argument("--only", default="")
+    ap.add_argument("--cover-only", action="store_true", help="only remake <id>_thumb.jpg (the mp4 and json stay)")
     a = ap.parse_args()
     ep = Path(a.folder)
     plan = json.loads((ep / "shorts" / "plan.json").read_text(encoding="utf-8"))
@@ -397,7 +462,7 @@ def main():
         for s in plan["shorts"]:
             if a.only and s["id"] != a.only:
                 continue
-            print(json.dumps(make(ep, plan, s, Path(td)), ensure_ascii=False), flush=True)
+            print(json.dumps(make(ep, plan, s, Path(td), a.cover_only), ensure_ascii=False), flush=True)
 
 
 if __name__ == "__main__":
