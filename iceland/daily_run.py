@@ -309,10 +309,14 @@ def ab_file(f) -> bool:
     return f.name in AB_FILES or f.name.startswith("サムネイル_") or f.name.startswith("タイトル案")
 
 
-def ab_info(ep) -> str:
-    """what the episode folder has for the title / thumbnail A/B test (進行表 column)"""
+def ab_info(ep, st=None) -> str:
+    """what the episode folder has for the title / thumbnail A/B test (進行表 column); status "ab_test_set": "<date>"
+    once the test is registered in Studio"""
     have = [n for n, f in (("サムネイルB", "サムネイル_B.jpg"), ("サムネイルC", "サムネイル_C.jpg"), ("タイトル案", "タイトル案.txt"))
             if (ep["dir"] / f).exists()]
+    done = (st or {}).get("ab_test_set")
+    if done:
+        return f"テスト設定済み（{done}）"
     return "あり" if len(have) == 3 else "・".join(have) + ("のみ" if have else "")
 
 
@@ -692,7 +696,7 @@ def write_report(eps, statuses, cfg, dry):
                      "blocked": (st.get("blocked") or {}).get("reason"),
                      "waiting": " / ".join(x for x in (f"保留（予約しない）：{st['hold']}" if st.get("hold") else "", st.get("waiting") or "") if x) or None,
                      "publish_at": sched.get(f"{e['num']}_{e['code']}"), "url": (st.get("youtube") or {}).get("url"),
-                     "updated": st.get("updated"), "ab_test": ab_info(e)})
+                     "updated": st.get("updated"), "ab_test": ab_info(e, st)})
     data = {"updated": dt.datetime.now(JST).isoformat(timespec="seconds"), "auto_publish": bool(cfg.get("auto_publish")),
             "last_scheduled_episode": mains[-1] if mains else None, "days_ahead_target": DAYS_AHEAD,
             "ready_not_scheduled": [r["code"] for r in rows if r["stage"] == "ready" and not r["blocked"] and not statuses[r["code"]].get("hold")],
